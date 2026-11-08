@@ -21,6 +21,11 @@ English | [中文](README.zh.md)
 - **Configurable countdown**: a **countdown** plus three endings (**approve automatically / reject automatically / report the timeout to the agent**).
 
 
+## Compatibility
+
+The plugin imports no DSH package, so it deliberately declares no `engines.dsh` and no `@deepseek-ai/dsh-*` peer and
+should not be gated by a host version bump.
+
 ## Made for DSH
 
 **Subagent pass-through: a tool call inside a subagent raises its approval request in the main conversation too.** Every tool call inside an in-process subagent (`spawn` / `fork`) goes through the same gate — the request is filed **both** under the child Session that made it and under the Session you are currently looking at: whichever conversation you are in, the card can appear there, labelled 「from subagent Session xxx」 with an 【Open that Session】 button.
