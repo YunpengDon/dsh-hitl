@@ -1,6 +1,6 @@
 # dsh-hitl · Human-in-the-loop for DeepSeek Harness
 
-[![npm version](https://img.shields.io/npm/v/dsh-hitl)](https://www.npmjs.com/package/dsh-hitl) [![license](https://img.shields.io/npm/l/dsh-hitl)](LICENSE) [![Website](https://img.shields.io/badge/Website-4c566a)](https://yunpengdon.github.io/dsh-hitl-landing/)
+[![npm version](https://img.shields.io/npm/v/dsh-hitl)](https://www.npmjs.com/package/dsh-hitl) [![license](https://img.shields.io/npm/l/dsh-hitl)](LICENSE) [![Website](https://img.shields.io/badge/Website-4c566a)](https://yunpengdon.github.io/dsh-hitl-landing/) [![Wiki](https://img.shields.io/badge/Wiki-4c566a)](https://yunpengdon.github.io/dsh-hitl-wiki/)
 
 English | [中文](README.zh.md)
 
@@ -419,8 +419,8 @@ Reply: `{ ok: true, accepted: true, held?, expiresAt? }` or
 
 ```text
 dsh-hitl/
-├── index.js                666   host half: service + gate + countdown/hold + SSE & decision routes + token injection
-├── client.js              1918   browser half: decision panel + frame-level notice (self-contained classic script, no imports)
+├── index.js                671   host half: service + gate + countdown/hold + SSE & decision routes + token injection
+├── client.js              1921   browser half: decision panel + frame-level notice (self-contained classic script, no imports)
 ├── lib/                          the host half's pure logic: no Cordis, no DOM, testable on its own
 │   ├── protocol.js         195   frame and uplink validation, limits, error codes (the single source of the protocol)
 │   ├── resolve.js          363   matcher compilation (name/glob/RegExp/predicate), option normalization and diagnostics

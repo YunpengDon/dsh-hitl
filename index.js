@@ -613,7 +613,12 @@ export function apply(ctx, config = {}) {
 
   ctx.inject(['webServer'], webCtx => {
     webCtx.effect(
-      () => webCtx.webServer.register({ kind: 'prefix', path: endpoint, handler }),
+      // `auth: 'anonymous'` is deliberate. DSH 0.2.2-rc.2 made WebServer routes
+      // require a browser session by default; this channel authenticates itself
+      // instead (a random per-process decision token on /events and /decide, and
+      // loopback-only on every route — see README §7), so it must not be gated on
+      // an auth provider that a deployment may not have mounted.
+      () => webCtx.webServer.register({ kind: 'prefix', path: endpoint, handler, auth: 'anonymous' }),
       'dsh-hitl: decision transport',
     )
   })

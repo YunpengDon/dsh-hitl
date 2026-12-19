@@ -1612,6 +1612,9 @@ window.__ModuleLoader__.load({
           popover: 'manual',
           role: 'status',
           'aria-label': t('aria.notice'),
+          // The notice floats over the draggable macOS title-bar row; without an
+          // explicit exclusion its buttons would start a window drag instead.
+          'data-window-drag-exclude': '',
         },
       h('style', null, CSS),
       h('div', { className: 'dsh-hitl-notice-head' },
