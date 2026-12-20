@@ -393,7 +393,7 @@ When DSH's official `userQuestions` service is present, every pending request is
 | The plugin is installed but the host half never starts | Check dsh's stderr: a row that fails to load does not exit dsh, and the log carries `dsh-hitl: ...` or the row id |
 | Behaviour does not change after upgrading the plugin | Replacing an installed package needs **a dsh restart** (the plugin manager does not swap a new version in place) |
 | Behaviour does not change after editing plugin code | The **browser half** (`client.js`) is picked up by client hot-reload; the **host half** (`index.js`, `lib/`) sits behind Node's ESM module cache, so `disable → enable` on that row does **not** reload the code — **restart dsh** |
-| See the host state at a glance | `curl -s http://127.0.0.1:3081/dsh-hitl/status` (loopback only, no token, read-only): connected browsers, tokens issued by this process, mounted tools, and the pending list with live remaining milliseconds and hold state. It carries no token and no tool arguments |
+| See the host state at a glance | `curl -s http://127.0.0.1:3081/dsh-hitl/status` (loopback only, no token, read-only): connected browsers, tokens issued by this process, mounted tools, the pending list with live remaining milliseconds and hold state, and the mobile bridge state (`enabled`, `service`, `active`, `queued`, `asks`, `lastError`). It carries no token and no tool arguments |
 
 Host-half diagnostics all carry the `dsh-hitl:` prefix (invalid mounts, dropped connections, refused channel requests).
 
@@ -439,7 +439,7 @@ Reply: `{ ok: true, accepted: true, held?, expiresAt? }` or
 
 ```text
 dsh-hitl/
-├── index.js                853   host half: service + gate + countdown/hold + mobile question bridge + SSE & decision routes + token injection
+├── index.js                892   host half: service + gate + countdown/hold + mobile question bridge + SSE & decision routes + token injection
 ├── client.js              2400   browser half: decision panel + frame-level notice (self-contained classic script, no imports)
 ├── lib/                          the host half's pure logic: no Cordis, no DOM, testable on its own
 │   ├── protocol.js         195   frame and uplink validation, limits, error codes (the single source of the protocol)
@@ -451,10 +451,10 @@ dsh-hitl/
 │   ├── en.json               6
 │   └── zh.json               6
 ├── docs/                         screenshot sources, deliberately NOT shipped: the README links the landing page instead
-├── tests/                        zero-dependency Node tests, 193 cases in total
+├── tests/                        zero-dependency Node tests, 194 cases in total
 │   ├── client.test.js      904   (75) the browser half's pure helpers + store / connection / seat
 │   ├── fields.test.js      387   (37) proposal derivation, computed fields and decision text
-│   ├── mobile.test.js      329   (16) plain-text mobile summary + the official user-questions bridge
+│   ├── mobile.test.js      352   (17) plain-text mobile summary + the official user-questions bridge
 │   ├── pending.test.js     240   (18) the state machine (injected clock, no real waiting)
 │   ├── resolve.test.js     224   (22) matchers and option normalization
 │   ├── protocol.test.js    117   (16) frame and uplink validation
@@ -492,7 +492,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # syntax
-npm test                                     # 193 zero-dependency cases: pure functions, state machines, the channel
+npm test                                     # 194 zero-dependency cases: pure functions, state machines, the channel
 npm run check                                # both of the above (syntax + the whole suite)
 ```
 

@@ -473,7 +473,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 | 装了插件但宿主半没起来 | 看 dsh 的 stderr：行加载失败不会让 dsh 退出，日志里会出现 `dsh-hitl: ...` 或行 id 的报错 |
 | 升级插件版本后行为没变 | 替换已安装包需要**重启 dsh**（插件管理器不会让新版本就地生效） |
 | 改了插件代码但行为没变 | **浏览器半**（`client.js`）会被客户端热重载自动拾取；**宿主半**（`index.js`、`lib/`）受 Node 的 ESM 模块缓存影响，`禁用→启用` 这一行**不会**重新加载代码，必须**重启 dsh** |
-| 想一眼看清宿主状态 | `curl -s http://127.0.0.1:3081/dsh-hitl/status`（仅回环、无需令牌、只读）：返回当前连接的浏览器数、本进程签发过的令牌数、正在挂载的工具、以及待决策列表（含实时剩余毫秒与是否暂停）。它不含令牌、不含任何工具参数 |
+| 想一眼看清宿主状态 | `curl -s http://127.0.0.1:3081/dsh-hitl/status`（仅回环、无需令牌、只读）：返回当前连接的浏览器数、本进程签发过的令牌数、正在挂载的工具、待决策列表（含实时剩余毫秒与是否暂停），以及移动端桥接状态（`enabled`、`service`、`active`、`queued`、`asks`、`lastError`）。它不含令牌、不含任何工具参数 |
 
 宿主半的诊断日志统一带 `dsh-hitl:` 前缀（非法挂载、丢连接、通道拒绝等）。
 
@@ -519,7 +519,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 
 ```text
 dsh-hitl/
-├── index.js                853   宿主半：服务 + 门禁 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 令牌注入
+├── index.js                892   宿主半：服务 + 门禁 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 令牌注入
 ├── client.js              2400   浏览器半：决策面板 + 帧级浮层（自包含 classic script，无 import）
 ├── lib/                          宿主半的纯逻辑：不碰 Cordis、不碰 DOM，可单独跑测试
 │   ├── protocol.js         195   帧与上行校验、上限、错误码（协议规范的唯一出处）
@@ -531,10 +531,10 @@ dsh-hitl/
 │   ├── en.json               6
 │   └── zh.json               6
 ├── docs/                         截图源文件，**故意不进 npm 包**：README 改为链接 landing page
-├── tests/                        零依赖 Node 测试，共 193 个用例
+├── tests/                        零依赖 Node 测试，共 194 个用例
 │   ├── client.test.js      904   （75）浏览器半的纯函数 + store / connection / seat
 │   ├── fields.test.js      387   （37）提案推导、计算字段与决策文本
-│   ├── mobile.test.js      329   （16）移动端纯文本摘要 + 官方 user-questions 桥接
+│   ├── mobile.test.js      352   （17）移动端纯文本摘要 + 官方 user-questions 桥接
 │   ├── pending.test.js     240   （18）状态机（注入时钟，无真实等待）
 │   ├── resolve.test.js     224   （22）matcher 与选项归一化
 │   ├── protocol.test.js    117   （16）帧与上行校验
@@ -578,7 +578,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # 语法
-npm test                                     # 193 个纯函数/状态机/通道用例，零依赖
+npm test                                     # 194 个纯函数/状态机/通道用例，零依赖
 npm run check                                # 上面两步合起来（语法 + 全部用例）
 ```
 

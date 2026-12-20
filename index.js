@@ -116,6 +116,9 @@ export function apply(ctx, config = {}) {
   const mobileRequests = new Map()
   const unavailableReasons = new Map()
   let userQuestionsService
+  let mobileAsks = 0
+  let mobileLastError
+  let mobileLast
   let shuttingDown = false
   // Revision context for `allow-and-inform`, keyed by the execution object the
   // pipeline carries from `tools/pre-execute` through `tools/post-execute`.
@@ -178,11 +181,24 @@ export function apply(ctx, config = {}) {
     return { ...request, countdown: { ...request.countdown, remainingMs, held: registry.held(request.id) } }
   }
 
+  /**
+   * The exact live Agent instance for a tool execution. userQuestions.ask
+   * rejects a caller whose object is not the registered live Agent, so resolve
+   * it from the agent registry rather than trusting a transient carrier.
+   */
+  function liveAgentFor(exec) {
+    const agent = exec?.agent
+    if (agent === undefined || agent === null) return undefined
+    const registry = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+    const live = registry !== undefined && typeof registry.get === 'function' ? registry.get(agent.id) : undefined
+    return live ?? agent
+  }
+
   /** Whether one request can be handed to the official mobile question seam. */
   function mobileEligible(exec) {
     if (shuttingDown || !mobile.enabled || userQuestionsService === undefined) return false
-    const agent = exec?.agent
-    if (agent === undefined || agent === null) return false
+    const agent = liveAgentFor(exec)
+    if (agent === undefined) return false
     // userQuestions.ask refuses subagent callers; do not open a doomed bridge.
     if (agent.session?.header?.origin === 'subagent') return false
     return true
@@ -191,7 +207,8 @@ export function apply(ctx, config = {}) {
   /** Queue one request for its Session's mobile question. */
   function startMobile(id, exec, request, mount) {
     if (!mobileEligible(exec)) return
-    mobileRequests.set(id, { exec, request, mount })
+    mobileRequests.set(id, { agent: liveAgentFor(exec), request, mount })
+    mobileLast = { phase: 'queued', id }
     const sessionId = request.sessionId
     let queue = mobileQueues.get(sessionId)
     if (queue === undefined) {
@@ -217,6 +234,7 @@ export function apply(ctx, config = {}) {
       const entry = mobileRequests.get(id)
       if (entry === undefined) continue
       queue.active = id
+      mobileLast = { phase: 'started', id }
       void runMobile(id, sessionId, entry).catch((error) => {
         warn(`the mobile question for ${id} failed: ${error instanceof Error ? error.message : String(error)}`)
       })
@@ -272,8 +290,10 @@ export function apply(ctx, config = {}) {
         // expanded question (QQ and Lark correlate clicks by question id).
         const questionId = `${id}:${round}`
         round += 1
+        mobileAsks += 1
+        mobileLast = { phase: 'asking', id, questionId }
         const answer = await service.ask({
-          agent: entry.exec.agent,
+          agent: entry.agent,
           questions: [{
             id: questionId,
             header: view.header,
@@ -283,6 +303,7 @@ export function apply(ctx, config = {}) {
           signal: controller.signal,
         })
         if (!registry.has(id) || controller.signal.aborted) return
+        mobileLast = { phase: 'answered', id, questionId }
         const result = decisionFromAnswer(answer, view)
         if (result === undefined) {
           registry.settle(id, { kind: 'reject' })
@@ -300,15 +321,24 @@ export function apply(ctx, config = {}) {
         return
       }
     } catch (error) {
-      if (controller.signal.aborted || !registry.has(id)) return
       const code = error !== null && typeof error === 'object' ? error.code : undefined
+      const message = error instanceof Error ? error.message : String(error)
+      mobileLast = {
+        phase: controller.signal.aborted ? 'aborted' : 'error',
+        id,
+        ...(code === undefined ? {} : { code }),
+        message: message.slice(0, 300),
+      }
+      if (controller.signal.aborted || !registry.has(id)) return
       if (clients.size === 0 && entry.mount.options.whenUnavailable === 'reject') {
+        mobileLastError = message
         unavailableReasons.set(id, 'no browser or mobile answerer is connected to decide')
         registry.abort(id, OUTCOMES.host)
         return
       }
       if (code !== 'NO_PROVIDER' && code !== 'DELEGATED_CALLER' && code !== 'CALLER_NOT_LIVE' && code !== 'ASK_ABORTED') {
-        warn(`the mobile question for ${id} failed: ${error instanceof Error ? error.message : String(error)}`)
+        mobileLastError = message
+        warn(`the mobile question for ${id} failed: ${mobileLastError}`)
       }
     } finally {
       const bridge = mobileBridges.get(id)
@@ -760,6 +790,15 @@ export function apply(ctx, config = {}) {
           remainingMs: registry.remaining(request.id),
           held: registry.held(request.id),
         })),
+        mobile: {
+          enabled: mobile.enabled,
+          service: userQuestionsService !== undefined,
+          active: [...mobileBridges.keys()],
+          queued: [...mobileQueues.values()].reduce((count, queue) => count + queue.ids.length, 0),
+          asks: mobileAsks,
+          lastError: mobileLastError,
+          ...(mobileLast === undefined ? {} : { last: mobileLast }),
+        },
       })
       return
     }

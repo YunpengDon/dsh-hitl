@@ -174,7 +174,7 @@ describe('mobile: answers map back to HITL decisions', () => {
 })
 
 /** Minimal host context: only the seams the HITL host half touches. */
-function startHost(ask, mobile) {
+function startHost(ask, mobile, agents) {
   const listeners = new Map()
   const effects = []
   const ctx = {
@@ -206,6 +206,10 @@ function startHost(ask, mobile) {
     },
     provide() {
       return () => {}
+    },
+    get(name) {
+      if (name === 'agents' && agents !== undefined) return { get: id => agents.get(id) }
+      return undefined
     },
   }
   apply(ctx, { protect: [{ tool: 'demo' }], ...(mobile === undefined ? {} : { mobile }) })
@@ -322,6 +326,25 @@ describe('mobile: host bridge over official user-questions', () => {
       while (pending.length < 2) await new Promise(resolve => setImmediate(resolve))
       pending[1].resolve({ answers: [{ id: pending[1].options.questions[0].id, selected: ['拒绝'] }] })
       assert.equal((await second).kind, 'deny')
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('hands the registered live Agent instance to the official question service', async () => {
+    const execution = callOf('c7', 's1')
+    const live = { ...execution.agent, live: true }
+    const agents = new Map([[live.id, live]])
+    let asked
+    const askedReady = new Promise(resolve => { asked = resolve })
+    const host = startHost(options => {
+      asked(options)
+      return new Promise(() => {})
+    }, undefined, agents)
+    try {
+      void host.gate(execution, async () => ({ kind: 'allow' }))
+      const options = await askedReady
+      assert.equal(options.agent, live)
     } finally {
       host.dispose()
     }
