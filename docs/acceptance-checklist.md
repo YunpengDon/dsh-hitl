@@ -125,6 +125,17 @@
 
 ---
 
+## 7. 附加验收：移动端 Markdown 富文本
+
+- [x] **7.1 QQ Markdown 渲染能力验证**
+  通过官方 `ask_user_question` 发送 Markdown 测试问题，确认 QQ 能渲染标题、粗体、斜体、行内代码、列表、链接和代码块；内联按钮仍因 QQ 平台按钮权限/模板限制降级为编号文本回复。
+- [x] **7.2 HITL 移动端 `format: markdown`**
+  在 `web` profile 的 `hitl.mobile.format` 启用 `markdown`，重启并刷新 Web 页面后验证：QQ 卡片标题、粗体、斜体、行内代码、列表、链接正常渲染；截断/查看全文两轮链路正常；同意/拒绝决策正常。
+- [x] **7.3 Web 端不出现重复面板**
+  刷新页面后，网页端只出现完整 HITL 面板，没有官方 user-questions 卡片；QQ 端富文本卡片正常。
+
+---
+
 ## 自动检查记录
 
 命令：`cd dsh-hitl && npm run check`
