@@ -23,11 +23,13 @@ describe('mobile: configuration', () => {
   it('fills defaults and applies valid overrides', () => {
     const empty = normalizeMobile(undefined)
     assert.equal(empty.enabled, true)
+    assert.equal(empty.format, 'plain')
     assert.equal(empty.maxChars, 600)
     assert.equal(empty.maxLines, 12)
     assert.deepEqual(empty.labels, { approve: '同意', reject: '拒绝', full: '查看全文' })
     const custom = normalizeMobile({
       enabled: false,
+      format: 'markdown',
       maxChars: 300,
       maxLines: 8,
       expandedMaxChars: 2000,
@@ -35,6 +37,7 @@ describe('mobile: configuration', () => {
       labels: { approve: 'Approve', reject: 'Reject' },
     })
     assert.equal(custom.enabled, false)
+    assert.equal(custom.format, 'markdown')
     assert.equal(custom.maxChars, 300)
     assert.equal(custom.expandedMaxLines, 80)
     assert.deepEqual(custom.labels, { approve: 'Approve', reject: 'Reject', full: '查看全文' })
@@ -42,12 +45,13 @@ describe('mobile: configuration', () => {
 
   it('reports malformed values and keeps the defaults', () => {
     const warnings = []
-    const options = normalizeMobile({ enabled: 'yes', maxChars: 0, maxLines: -1, labels: { approve: '' } }, message => warnings.push(message))
+    const options = normalizeMobile({ enabled: 'yes', format: 'html', maxChars: 0, maxLines: -1, labels: { approve: '' } }, message => warnings.push(message))
     assert.equal(options.enabled, true)
     assert.equal(options.maxChars, 600)
     assert.equal(options.maxLines, 12)
+    assert.equal(options.format, 'plain')
     assert.equal(options.labels.approve, '同意')
-    assert.equal(warnings.length, 4)
+    assert.equal(warnings.length, 5)
   })
 })
 
@@ -116,6 +120,35 @@ describe('mobile: the official question view', () => {
     }, normalizeMobile({ labels: { approve: 'A', reject: 'R' } }))
     assert.deepEqual(view.options.map(option => option.label), ['执行', '算了'])
     assert.equal(view.labels.approve, '执行')
+  })
+
+  it('keeps controlled Markdown formatting when mobile.format is markdown', () => {
+    const view = buildMobileQuestion(request, normalizeMobile({ format: 'markdown', maxChars: 1000, maxLines: 40 }))
+    assert.equal(view.question.includes('**正文**'), true)
+    assert.equal(view.question.includes('# 标题'), true)
+    assert.equal(view.question.includes('**加粗**'), true)
+    assert.equal(view.question.includes('[链接](https://example.com)'), true)
+    assert.equal(view.question.includes('change `a.md` (+1 -1)'), true)
+    assert.equal(view.question.includes('```diff'), true)
+    assert.equal(view.question.includes('- b'), true)
+  })
+
+  it('sanitizes Markdown HTML and unsafe link targets', () => {
+    const rich = {
+      ...request,
+      fields: [{
+        param: 'content',
+        title: '正文',
+        render: 'markdown',
+        value: '<script>alert(1)</script> [x](javascript:bad) <https://ok.example> ![img](https://example.com/a.png)',
+      }],
+    }
+    const view = buildMobileQuestion(rich, normalizeMobile({ format: 'markdown' }))
+    assert.equal(view.question.includes('<script>'), false)
+    assert.equal(view.question.includes('javascript:'), false)
+    assert.equal(view.question.includes('[https://ok.example](https://ok.example)'), true)
+    assert.equal(view.question.includes('![img]'), false)
+    assert.equal(view.question.includes('img'), true)
   })
 
   it('keeps the live countdown remainder in the question', () => {

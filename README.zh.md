@@ -86,6 +86,7 @@ dsh plugin --profile <你的 profile> add /path/to/dsh-hitl
         reject: { feedback: true }      # 拒绝时显示反馈栏
     mobile:                              # 可选：移动端 / IM 推送（官方问答通道）
       enabled: true
+      format: markdown                   # plain（默认）| markdown；QQ 能渲染富文本 Markdown
       maxChars: 600                      # 紧凑纯文本上限
       maxLines: 12
       expandedMaxChars: 4000             # 点【查看全文】后的上限
@@ -375,10 +376,14 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 只要组合里有 DSH 官方的 `userQuestions` 服务，每个待决策请求还会被发成一条普通的
 `user-questions/request` 问题；本插件里没有平台专用代码。
 
-- **一条紧凑的纯文本卡片**：宿主把 markdown 子集压平成纯文本，diff 压成
+- **一条紧凑的卡片**：`mobile.format` 选择发送的文本格式。默认 `plain` 把 markdown 子集压平成纯文本，
+  适合不能渲染富文本的平台；`markdown` 保留受控的 Markdown 渲染（标题、强调、列表、表格、行内代码、代码块、链接），
+  适合 QQ 这类把问题按 Markdown 消息发送的适配器。HTML 标签会被去掉，不安全链接只保留文字。
+  diff 压成
   `change path (+N -M)` 加变更行，再对整个消息做上限控制（`mobile.maxChars` / `maxLines`，默认 600 / 12）。
   被截断时卡片末尾带 `…`，并多出【查看全文】选项（`mobile.labels.full`）；选中后会按放大后的预算
-  （`expandedMaxChars` / `expandedMaxLines`）重新发一次同一请求。
+  （`expandedMaxChars` / `expandedMaxLines`）重新发一次同一请求。内联按钮仍取决于适配器/平台
+  （QQ 群聊可能降级为编号文本回复）。
 - **动作**：选项是【同意】和【拒绝】（挂载的 `buttons` 覆盖标签，没设的取 `mobile.labels`）。
   选中后与网页面板走同一个 pending 请求、同一套恰好一次的结算；直接回复文字会作为拒绝反馈交给模型。
   修改字段仍然在网页面板里做。
@@ -525,16 +530,16 @@ dsh-hitl/
 │   ├── protocol.js         195   帧与上行校验、上限、错误码（协议规范的唯一出处）
 │   ├── resolve.js          363   matcher 编译（名字/通配/RegExp/谓词）、挂载选项归一化与诊断
 │   ├── fields.js           449   默认提案推导、diff 配对、计算字段解析、决策 → 模型可见文本
-│   ├── mobile.js           293   紧凑纯文本移动端视图、diff 摘要、配置与答案映射
+│   ├── mobile.js           362   紧凑移动端视图（纯文本或 Markdown）、diff 摘要、配置与答案映射
 │   └── pending.js          217   待决策状态机（可注入时钟）：倒计时、持握、恰好一次的结算
 ├── locale/                       插件列表里的名字与简介（形状必须是 {"meta":{...}}，见 §6.3）
 │   ├── en.json               6
 │   └── zh.json               6
 ├── docs/                         截图源文件，**故意不进 npm 包**：README 改为链接 landing page
-├── tests/                        零依赖 Node 测试，共 194 个用例
+├── tests/                        零依赖 Node 测试，共 196 个用例
 │   ├── client.test.js      904   （75）浏览器半的纯函数 + store / connection / seat
 │   ├── fields.test.js      387   （37）提案推导、计算字段与决策文本
-│   ├── mobile.test.js      352   （17）移动端纯文本摘要 + 官方 user-questions 桥接
+│   ├── mobile.test.js      385   （19）移动端摘要 + Markdown 模式 + 官方 user-questions 桥接
 │   ├── pending.test.js     240   （18）状态机（注入时钟，无真实等待）
 │   ├── resolve.test.js     224   （22）matcher 与选项归一化
 │   ├── protocol.test.js    117   （16）帧与上行校验
@@ -578,7 +583,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # 语法
-npm test                                     # 194 个纯函数/状态机/通道用例，零依赖
+npm test                                     # 196 个纯函数/状态机/通道用例，零依赖
 npm run check                                # 上面两步合起来（语法 + 全部用例）
 ```
 

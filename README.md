@@ -81,6 +81,7 @@ Once installed:
         reject: { feedback: true }      # show the feedback box on reject
     mobile:                              # optional: mobile / IM question bridge
       enabled: true
+      format: markdown                   # plain (default) | markdown; QQ renders rich Markdown
       maxChars: 600                      # compact plain-text budget
       maxLines: 12
       expandedMaxChars: 4000             # budget after 【Show full text】
@@ -311,7 +312,7 @@ The panel follows the **application's current language** — not the mounting pl
 
 When DSH's official `userQuestions` service is present, every pending request is also issued as a normal `user-questions/request` question; no platform-specific code lives in this plugin.
 
-- **One compact plain-text card**: the host flattens the markdown subset to plain text, summarizes a diff as `change path (+N -M)` plus changed lines, and bounds the whole message (`mobile.maxChars` / `maxLines`, default 600 / 12). A truncated card ends with `…` and adds the 【Show full text】 option (`mobile.labels.full`); choosing it asks the same request again with the expanded budget (`expandedMaxChars` / `expandedMaxLines`).
+- **One compact card**: `mobile.format` selects the wire text. The default `plain` flattens the markdown subset to plain text for platforms that cannot render it; `markdown` keeps a controlled Markdown rendering (headings, emphasis, lists, tables, inline code, fenced code blocks, links) for adapters such as QQ that send the question as a Markdown message. HTML tags are stripped and unsafe link targets are reduced to their label. A diff is summarized as `change path (+N -M)` plus changed lines, and the whole message is bounded (`mobile.maxChars` / `maxLines`, default 600 / 12). A truncated card ends with `…` and adds the 【Show full text】 option (`mobile.labels.full`); choosing it asks the same request again with the expanded budget (`expandedMaxChars` / `expandedMaxLines`). Inline buttons still depend on the adapter/platform (QQ group chats may fall back to numbered replies).
 - **Actions**: the options are 【Approve】 and 【Reject】 (mount `buttons` override the labels; adjacent values fall back to `mobile.labels`). Picking one settles the same pending request exactly as the web panel does; a free-text reply becomes rejection feedback for the model. Modify remains a web-panel action.
 - **Any adapter answers**: the question carries the requesting Session's agent; whichever adapter owns that Session's bound chat (QQ bot, Lark/Feishu adapter, ...) delivers it with its own inline buttons and returns the official answer. This plugin stores no chat id and no platform name.
 - **One per Session**: when several requests wait on one Session, the oldest gets the mobile question first; the next is sent after the first settles. The web panel still shows the queue.
@@ -445,16 +446,16 @@ dsh-hitl/
 │   ├── protocol.js         195   frame and uplink validation, limits, error codes (the single source of the protocol)
 │   ├── resolve.js          363   matcher compilation (name/glob/RegExp/predicate), option normalization and diagnostics
 │   ├── fields.js           449   default proposal derivation, diff pairing, computed-field resolution, decision → model-visible text
-│   ├── mobile.js           293   compact plain-text mobile view, diff digest, config, and answer mapping
+│   ├── mobile.js           362   compact mobile view (plain or Markdown), diff digest, config, and answer mapping
 │   └── pending.js          217   the pending-decision state machine (injectable clock): countdown, hold, settle-once
 ├── locale/                       the plugin list's name and description (shape must be {"meta":{...}}, see §6.3)
 │   ├── en.json               6
 │   └── zh.json               6
 ├── docs/                         screenshot sources, deliberately NOT shipped: the README links the landing page instead
-├── tests/                        zero-dependency Node tests, 194 cases in total
+├── tests/                        zero-dependency Node tests, 196 cases in total
 │   ├── client.test.js      904   (75) the browser half's pure helpers + store / connection / seat
 │   ├── fields.test.js      387   (37) proposal derivation, computed fields and decision text
-│   ├── mobile.test.js      352   (17) plain-text mobile summary + the official user-questions bridge
+│   ├── mobile.test.js      385   (19) mobile summary + Markdown mode + the official user-questions bridge
 │   ├── pending.test.js     240   (18) the state machine (injected clock, no real waiting)
 │   ├── resolve.test.js     224   (22) matchers and option normalization
 │   ├── protocol.test.js    117   (16) frame and uplink validation
@@ -492,7 +493,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # syntax
-npm test                                     # 194 zero-dependency cases: pure functions, state machines, the channel
+npm test                                     # 196 zero-dependency cases: pure functions, state machines, the channel
 npm run check                                # both of the above (syntax + the whole suite)
 ```
 
