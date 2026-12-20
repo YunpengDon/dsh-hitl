@@ -161,24 +161,219 @@ window.__ModuleLoader__.load({
       return undefined
     }
 
-    /** Render one escaped text run with inline markdown (code, bold, italic, links). */
-    function renderInline(escaped) {
-      let out = escaped
-      out = out.replace(/`([^`]+)`/g, (_match, code) => `<code class="dsh-hitl-code">${code}</code>`)
-      out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, target) => {
-        const href = safeHref(target.replaceAll('&amp;', '&'))
-        if (href === undefined) return match
-        const safe = href.replaceAll('"', '%22').replaceAll('<', '%3C').replaceAll('>', '%3E')
-        return `<a class="dsh-hitl-link" href="${safe}" target="_blank" rel="noreferrer noopener">${label}</a>`
-      })
-      out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      return out
+    /** Skip a code span starting at `start` (a run of backticks); -1 when it never closes. */
+    function skipCodeSpan(source, start) {
+      let run = 1
+      while (source[start + run] === '`') run += 1
+      const end = source.indexOf('`'.repeat(run), start + run)
+      return end === -1 ? -1 : end + run
+    }
+
+    /** Find the closing emphasis marker, skipping escapes and code spans. */
+    function closingMarker(source, from, marker) {
+      const ch = marker[0]
+      const wanted = marker.length
+      let index = from
+      while (index < source.length) {
+        if (source[index] === '\\') { index += 2; continue }
+        if (source[index] === '`') {
+          const after = skipCodeSpan(source, index)
+          index = after === -1 ? index + 1 : after
+          continue
+        }
+        if (source[index] === ch) {
+          let run = 1
+          while (source[index + run] === ch) run += 1
+          const after = source[index + run]
+          const boundary = ch !== '_' || after === undefined || !/[A-Za-z0-9]/.test(after)
+          if ((wanted === 1 ? run === 1 : run >= wanted) && boundary) return index
+          index += run
+          continue
+        }
+        index += 1
+      }
+      return -1
     }
 
     /**
-     * Render a small, safe markdown subset to HTML: fenced code, headings,
-     * blockquotes, lists, rules, paragraphs, and the inline forms above.
+     * Render one text run with inline markdown. Every literal segment is
+     * escaped as it is copied; only this function emits tags. Supports code
+     * spans, bold / italic, strikethrough, links and autolinks.
+     */
+    function renderInline(source) {
+      const text = String(source ?? '')
+      let out = ''
+      let index = 0
+      const plain = /[\\`*~_\[<\n]/
+      while (index < text.length) {
+        const ch = text[index]
+        if (ch === '\\' && index + 1 < text.length && /[\\`*~_[\]()#+\-.!|]/.test(text[index + 1])) {
+          out += escapeHtml(text[index + 1])
+          index += 2
+          continue
+        }
+        if (ch === '`') {
+          let run = 1
+          while (text[index + run] === '`') run += 1
+          const marker = '`'.repeat(run)
+          const end = text.indexOf(marker, index + run)
+          if (end === -1) {
+            out += escapeHtml(marker)
+            index += run
+            continue
+          }
+          let code = text.slice(index + run, end).replaceAll('\n', ' ')
+          if (code.length > 2 && code.startsWith(' ') && code.endsWith(' ') && code.trim() !== '') code = code.slice(1, -1)
+          out += `<code class="dsh-hitl-code">${escapeHtml(code)}</code>`
+          index = end + run
+          continue
+        }
+        if (ch === '*' || ch === '~' || ch === '_') {
+          const double = ch === '~' || text[index + 1] === ch
+          const marker = ch === '~' ? '~~' : double ? ch + ch : ch
+          const intraword = ch === '_' && index > 0 && /[A-Za-z0-9]/.test(text[index - 1])
+          if (!intraword && text.startsWith(marker, index)) {
+            const close = closingMarker(text, index + marker.length, marker)
+            const inner = close === -1 ? '' : text.slice(index + marker.length, close)
+            if (close !== -1 && inner.trim() !== '') {
+              const tag = ch === '~' ? 'del' : double ? 'strong' : 'em'
+              out += `<${tag}>${renderInline(inner)}</${tag}>`
+              index = close + marker.length
+              continue
+            }
+          }
+        }
+        if (ch === '!') {
+          const image = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(text.slice(index))
+          if (image !== null) {
+            const href = safeHref(image[2].startsWith('<') && image[2].endsWith('>') ? image[2].slice(1, -1) : image[2])
+            if (href !== undefined) {
+              out += `<img class="dsh-hitl-img" src="${escapeHtml(href)}" alt="${escapeHtml(image[1])}" loading="lazy" referrerpolicy="no-referrer"/>`
+              index += image[0].length
+              continue
+            }
+          }
+        }
+        if (ch === '[') {
+          // [label](target): find the label's closing bracket, skipping code spans.
+          let depth = 0
+          let close = -1
+          for (let probe = index; probe < text.length; probe += 1) {
+            if (text[probe] === '\\') { probe += 1; continue }
+            if (text[probe] === '`') {
+              const after = skipCodeSpan(text, probe)
+              if (after !== -1) { probe = after - 1; continue }
+            }
+            if (text[probe] === '[') depth += 1
+            else if (text[probe] === ']') {
+              depth -= 1
+              if (depth === 0) { close = probe; break }
+            }
+          }
+          if (close !== -1 && text[close + 1] === '(') {
+            const end = text.indexOf(')', close + 2)
+            if (end !== -1) {
+              const raw = text.slice(close + 2, end).trim()
+              const target = raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw.split(/\s+/)[0]
+              const href = safeHref(target)
+              if (href !== undefined) {
+                const safe = escapeHtml(href)
+                out += `<a class="dsh-hitl-link" href="${safe}" target="_blank" rel="noreferrer noopener">${renderInline(text.slice(index + 1, close))}</a>`
+                index = end + 1
+                continue
+              }
+            }
+          }
+        }
+        if (ch === '<') {
+          const auto = /^<([a-zA-Z][a-zA-Z0-9+.-]*:[^\s<>]+)>/.exec(text.slice(index))
+          if (auto !== null) {
+            const href = safeHref(auto[1])
+            if (href !== undefined) {
+              const safe = escapeHtml(href)
+              out += `<a class="dsh-hitl-link" href="${safe}" target="_blank" rel="noreferrer noopener">${escapeHtml(auto[1])}</a>`
+              index += auto[0].length
+              continue
+            }
+          }
+        }
+        if (ch === '\n') {
+          out += '<br/>'
+          index += 1
+          continue
+        }
+        let next = index + 1
+        while (next < text.length && !plain.test(text[next])) next += 1
+        out += escapeHtml(text.slice(index, next))
+        index = next
+      }
+      return out
+    }
+
+    /** Split one markdown table row into trimmed cells, honouring escapes and code spans. */
+    function splitTableRow(line) {
+      let source = String(line).trim()
+      if (source.startsWith('|')) source = source.slice(1)
+      if (source.endsWith('|') && !source.endsWith('\\|')) source = source.slice(0, -1)
+      const cells = []
+      let cell = ''
+      let code = null
+      for (let index = 0; index < source.length; index += 1) {
+        const ch = source[index]
+        if (ch === '\\' && source[index + 1] === '|') { cell += '|'; index += 1; continue }
+        if (ch === '`') {
+          let run = 1
+          while (source[index + run] === '`') run += 1
+          const marker = '`'.repeat(run)
+          if (code === null) code = marker
+          else if (code === marker) code = null
+          cell += marker
+          index += run - 1
+          continue
+        }
+        if (ch === '|' && code === null) { cells.push(cell.trim()); cell = ''; continue }
+        cell += ch
+      }
+      cells.push(cell.trim())
+      return cells
+    }
+
+    /** Parse a table delimiter row into per-column alignments, or undefined. */
+    function tableAlignments(line) {
+      const cells = splitTableRow(line)
+      if (cells.length === 0) return undefined
+      const aligns = []
+      for (const cell of cells) {
+        const compact = cell.replace(/\s+/g, '')
+        if (!/^:?-+:?$/.test(compact)) return undefined
+        const left = compact.startsWith(':')
+        const right = compact.endsWith(':')
+        aligns.push(left && right ? 'center' : right ? 'right' : 'left')
+      }
+      return aligns
+    }
+
+    /** Parse a GFM table header when lines[index] is followed by a matching delimiter row. */
+    function tableStart(lines, index) {
+      if (index + 1 >= lines.length || !lines[index].includes('|')) return undefined
+      const aligns = tableAlignments(lines[index + 1])
+      if (aligns === undefined) return undefined
+      const header = splitTableRow(lines[index])
+      if (header.length !== aligns.length || header.length === 0) return undefined
+      return { header, aligns }
+    }
+
+    /** Building block for one table cell, carrying its column alignment. */
+    function tableCell(tag, align, content) {
+      const className = align === 'center' ? ' class="is-center"' : align === 'right' ? ' class="is-right"' : ''
+      return `<${tag}${className}>${content}</${tag}>`
+    }
+
+    /**
+     * Render a small, safe markdown subset to HTML: GFM tables, fenced code,
+     * headings, blockquotes, lists (including task items), rules, paragraphs,
+     * and the inline forms above. Every block carries `data-line` so the panel
+     * can map a rendered scroll position back to a source line.
      * Escaping happens before any tag is emitted, so raw HTML in the source
      * can never become markup.
      * @param text - the markdown source.
@@ -200,6 +395,7 @@ window.__ModuleLoader__.load({
         const fence = /^\s*```(.*)$/.exec(line)
         if (fence !== null) {
           closeList()
+          const start = index
           const language = escapeHtml(fence[1].trim())
           index += 1
           const body = []
@@ -208,7 +404,7 @@ window.__ModuleLoader__.load({
             index += 1
           }
           index += 1
-          out.push(`<pre class="dsh-hitl-pre"${language === '' ? '' : ` data-lang="${language}"`}><code>${escapeHtml(body.join('\n'))}</code></pre>`)
+          out.push(`<pre class="dsh-hitl-pre"${language === '' ? '' : ` data-lang="${language}"`} data-line="${start}"><code>${escapeHtml(body.join('\n'))}</code></pre>`)
           continue
         }
         if (/^\s*$/.test(line)) {
@@ -216,23 +412,51 @@ window.__ModuleLoader__.load({
           index += 1
           continue
         }
+        const table = tableStart(lines, index)
+        if (table !== undefined) {
+          closeList()
+          const headerLine = index
+          const headCells = table.header
+            .map((cell, column) => tableCell('th', table.aligns[column], renderInline(cell)))
+            .join('')
+          index += 2
+          const rows = []
+          while (index < lines.length
+            && !/^\s*$/.test(lines[index])
+            && lines[index].includes('|')
+            && !/^\s*```/.test(lines[index])
+            && !/^#{1,6}\s/.test(lines[index])
+            && !/^\s*>/.test(lines[index])
+            && !/^\s*[-*+]\s+/.test(lines[index])
+            && !/^\s*\d+[.)]\s+/.test(lines[index])) {
+            const cells = splitTableRow(lines[index])
+            const rowCells = table.aligns
+              .map((align, column) => tableCell('td', align, renderInline(cells[column] ?? '')))
+              .join('')
+            rows.push(`<tr data-line="${index}">${rowCells}</tr>`)
+            index += 1
+          }
+          out.push(`<div class="dsh-hitl-table-wrap"><table class="dsh-hitl-table"><thead><tr data-line="${headerLine}">${headCells}</tr></thead>${rows.length === 0 ? '' : `<tbody>${rows.join('')}</tbody>`}</table></div>`)
+          continue
+        }
         const heading = /^(#{1,6})\s+(.*)$/.exec(line)
         if (heading !== null) {
           closeList()
-          const level = heading[1].length + 2
-          out.push(`<h${level} class="dsh-hitl-h">${renderInline(escapeHtml(heading[2]))}</h${level}>`)
+          const level = Math.min(6, heading[1].length + 2)
+          out.push(`<h${level} class="dsh-hitl-h" data-line="${index}">${renderInline(heading[2])}</h${level}>`)
           index += 1
           continue
         }
         if (/^\s*([-*_])\s*\1\s*\1[\s-*_]*$/.test(line)) {
           closeList()
-          out.push('<hr class="dsh-hitl-hr"/>')
+          out.push(`<hr class="dsh-hitl-hr" data-line="${index}"/>`)
           index += 1
           continue
         }
         const quote = /^\s*>\s?(.*)$/.exec(line)
         if (quote !== null) {
           closeList()
+          const start = index
           const body = [quote[1]]
           index += 1
           while (index < lines.length) {
@@ -241,7 +465,7 @@ window.__ModuleLoader__.load({
             body.push(next[1])
             index += 1
           }
-          out.push(`<blockquote class="dsh-hitl-quote">${renderInline(escapeHtml(body.join('\n')))}</blockquote>`)
+          out.push(`<blockquote class="dsh-hitl-quote" data-line="${start}">${renderInline(body.join('\n'))}</blockquote>`)
           continue
         }
         const unordered = /^\s*[-*+]\s+(.*)$/.exec(line)
@@ -253,11 +477,29 @@ window.__ModuleLoader__.load({
             list = kind
             out.push(`<${kind} class="dsh-hitl-list">`)
           }
-          out.push(`<li>${renderInline(escapeHtml((unordered ?? ordered)[1]))}</li>`)
+          const itemLine = index
+          let body = (unordered ?? ordered)[1]
           index += 1
+          while (index < lines.length
+            && /^\s{2,}\S/.test(lines[index])
+            && !/^\s*[-*+]\s+/.test(lines[index])
+            && !/^\s*\d+[.)]\s+/.test(lines[index])
+            && !/^\s*>/.test(lines[index])
+            && !/^\s*```/.test(lines[index])) {
+            body += `\n${lines[index].trim()}`
+            index += 1
+          }
+          const task = /^\[([ xX])\]\s+(.*)$/.exec(body)
+          if (task !== null) {
+            const checked = task[1].toLowerCase() === 'x'
+            out.push(`<li class="dsh-hitl-task" data-line="${itemLine}"><input class="dsh-hitl-task-box" type="checkbox" disabled${checked ? ' checked' : ''}/>${renderInline(task[2])}</li>`)
+          } else {
+            out.push(`<li data-line="${itemLine}">${renderInline(body)}</li>`)
+          }
           continue
         }
         closeList()
+        const start = index
         const paragraph = [line]
         index += 1
         while (index < lines.length
@@ -266,11 +508,13 @@ window.__ModuleLoader__.load({
           && !/^#{1,6}\s/.test(lines[index])
           && !/^\s*[-*+]\s+/.test(lines[index])
           && !/^\s*\d+[.)]\s+/.test(lines[index])
-          && !/^\s*>/.test(lines[index])) {
+          && !/^\s*>/.test(lines[index])
+          && !/^\s*([-*_])\s*\1\s*\1[\s-*_]*$/.test(lines[index])
+          && tableStart(lines, index) === undefined) {
           paragraph.push(lines[index])
           index += 1
         }
-        out.push(`<p class="dsh-hitl-p">${renderInline(escapeHtml(paragraph.join('\n'))).replaceAll('\n', '<br/>')}</p>`)
+        out.push(`<p class="dsh-hitl-p" data-line="${start}">${renderInline(paragraph.join('\n'))}</p>`)
       }
       closeList()
       return out.join('')
@@ -1011,6 +1255,177 @@ window.__ModuleLoader__.load({
       return undefined
     }
 
+    /** Number of source lines in a text value, matching how the renderer splits it. */
+    function countLines(text) {
+      return String(text ?? '').replaceAll('\r\n', '\n').split('\n').length
+    }
+
+    /**
+     * Interpolate a source line from a vertical content offset. Stops are
+     * `{ line, top }` pairs sorted by position, ending with a sentinel at the
+     * content end carrying `totalLines`.
+     * @param stops - position/source-line stops, empty when unmapped.
+     * @param offset - vertical offset in the pane's content coordinates.
+     * @param totalLines - line count of the source.
+     * @returns the fractional source line at `offset`.
+     */
+    function lineFromStops(stops, offset, totalLines) {
+      if (stops.length === 0) return 0
+      if (offset <= stops[0].top) return stops[0].line
+      for (let index = 0; index < stops.length - 1; index += 1) {
+        const from = stops[index]
+        const to = stops[index + 1]
+        if (offset <= to.top || index === stops.length - 2) {
+          const span = to.top - from.top
+          const lineSpan = to.line - from.line
+          const fraction = span <= 0 ? 0 : Math.max(0, Math.min(1, (offset - from.top) / span))
+          return Math.max(0, Math.min(totalLines, from.line + fraction * lineSpan))
+        }
+      }
+      return Math.min(totalLines, stops[stops.length - 1].line)
+    }
+
+    /**
+     * Inverse of lineFromStops: the vertical offset that puts `line` at the top.
+     * @param stops - position/source-line stops, empty when unmapped.
+     * @param line - fractional source line to scroll to.
+     * @param totalLines - line count of the source.
+     * @returns the vertical offset in the pane's content coordinates.
+     */
+    function offsetFromLine(stops, line, totalLines) {
+      if (stops.length === 0) return 0
+      const target = Math.max(0, Math.min(totalLines, line))
+      if (target <= stops[0].line) return stops[0].top
+      for (let index = 0; index < stops.length - 1; index += 1) {
+        const from = stops[index]
+        const to = stops[index + 1]
+        if (target <= to.line || index === stops.length - 2) {
+          const lineSpan = to.line - from.line
+          const fraction = lineSpan <= 0 ? 0 : Math.max(0, Math.min(1, (target - from.line) / lineSpan))
+          return from.top + fraction * (to.top - from.top)
+        }
+      }
+      return stops[stops.length - 1].top
+    }
+
+    /** Cached source-line layout, keyed per pane element (text or width changes invalidate it). */
+    const LINE_OFFSET_CACHE = new WeakMap()
+
+    /** Measure each source line's top/height in a hidden mirror matching the pane's text layout. */
+    function measureSourceLines(element, text) {
+      if (typeof document === 'undefined' || document.body === undefined || typeof getComputedStyle !== 'function') return undefined
+      const style = getComputedStyle(element)
+      const mirror = document.createElement('div')
+      const copied = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'tabSize', 'textTransform', 'wordBreak', 'overflowWrap', 'whiteSpace', 'paddingTop', 'paddingBottom', 'paddingLeft', 'paddingRight']
+      for (const prop of copied) mirror.style[prop] = style[prop]
+      mirror.style.position = 'absolute'
+      mirror.style.visibility = 'hidden'
+      mirror.style.pointerEvents = 'none'
+      mirror.style.top = '0'
+      mirror.style.left = '-99999px'
+      mirror.style.boxSizing = 'border-box'
+      mirror.style.width = `${Math.max(1, element.clientWidth)}px`
+      mirror.style.border = '0'
+      mirror.style.margin = '0'
+      const padTop = Number.parseFloat(style.paddingTop) || 0
+      for (const part of String(text ?? '').split('\n')) {
+        const line = document.createElement('div')
+        line.style.margin = '0'
+        line.style.padding = '0'
+        line.style.whiteSpace = 'inherit'
+        line.style.overflowWrap = 'inherit'
+        line.style.wordBreak = 'inherit'
+        line.textContent = part === '' ? '\u200b' : part
+        mirror.appendChild(line)
+      }
+      document.body.appendChild(mirror)
+      const base = mirror.getBoundingClientRect().top
+      const offsets = []
+      for (const child of mirror.children) {
+        const rect = child.getBoundingClientRect()
+        offsets.push({ top: rect.top - base - padTop, height: rect.height })
+      }
+      mirror.remove()
+      return offsets
+    }
+
+    /** Line offsets for a source pane (textarea or read-only pre), cached. */
+    function sourceLineOffsets(element, text) {
+      const width = element.clientWidth
+      const cached = LINE_OFFSET_CACHE.get(element)
+      if (cached !== undefined && cached.text === text && cached.width === width) return cached.offsets
+      let offsets
+      try {
+        offsets = measureSourceLines(element, text)
+      } catch {
+        offsets = undefined
+      }
+      LINE_OFFSET_CACHE.set(element, { text, width, offsets })
+      return offsets
+    }
+
+    /** Position stops for the rendered preview, read from each block's `data-line`. */
+    function previewStops(element, totalLines) {
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(element) : undefined
+      const padTop = style === undefined ? 0 : Number.parseFloat(style.paddingTop) || 0
+      const base = element.getBoundingClientRect()
+      const blocks = []
+      for (const node of element.querySelectorAll('[data-line]')) {
+        if (node.querySelector('[data-line]') !== null) continue
+        const rect = node.getBoundingClientRect()
+        const top = rect.top - base.top - element.clientTop + element.scrollTop - padTop
+        blocks.push({ line: Number(node.getAttribute('data-line')), top, bottom: top + rect.height })
+      }
+      blocks.sort((left, right) => left.top - right.top || left.line - right.line)
+      if (blocks.length === 0) return undefined
+      const stops = blocks.map(block => ({ line: block.line, top: block.top }))
+      stops.push({ line: totalLines, top: blocks[blocks.length - 1].bottom })
+      return stops
+    }
+
+    /** Position stops for a source pane: one per source line from the mirror. */
+    function sourceStops(element, text, totalLines) {
+      const offsets = sourceLineOffsets(element, text)
+      if (offsets === undefined || offsets.length === 0) return undefined
+      const stops = offsets.map((offset, index) => ({ line: index, top: offset.top }))
+      const last = offsets[offsets.length - 1]
+      stops.push({ line: totalLines, top: last.top + last.height })
+      return stops
+    }
+
+    /** Unified stops for either pane kind. */
+    function paneStops(element, text) {
+      const totalLines = countLines(text)
+      const isPreview = typeof element.getAttribute === 'function' && element.getAttribute('data-pane') === 'preview'
+      return {
+        stops: isPreview ? previewStops(element, totalLines) : sourceStops(element, text, totalLines),
+        totalLines,
+      }
+    }
+
+    /** Fractional source line currently at the top of one pane. */
+    function readAnchorLine(element, text) {
+      if (element === undefined || element === null) return 0
+      const { stops, totalLines } = paneStops(element, text)
+      if (stops !== undefined) return lineFromStops(stops, element.scrollTop, totalLines)
+      const max = element.scrollHeight - element.clientHeight
+      const ratio = max > 0 ? Math.max(0, Math.min(1, element.scrollTop / max)) : 0
+      return ratio * totalLines
+    }
+
+    /** Scroll one pane so that `line` sits at its top. */
+    function applyAnchorLine(element, line, text) {
+      if (element === undefined || element === null) return
+      const { stops, totalLines } = paneStops(element, text)
+      if (stops !== undefined) {
+        element.scrollTop = Math.max(0, offsetFromLine(stops, line, totalLines))
+        return
+      }
+      const max = Math.max(0, element.scrollHeight - element.clientHeight)
+      const clamped = Math.max(0, Math.min(totalLines, line))
+      element.scrollTop = Math.max(0, Math.min(max, max * (clamped / Math.max(1, totalLines))))
+    }
+
     /**
      * Whether one field's render area accepts input: the field must say it is
      * editable AND the panel must still be taking decisions. A field whose
@@ -1048,8 +1463,12 @@ window.__ModuleLoader__.load({
      * the enclosing scroll area and makes the browser clamp its scroll position
      * back toward the top.
      */
-    function AutoTextarea({ value, disabled, placeholder, ariaLabel, onChange, onFocus, onBlur }) {
+    function AutoTextarea({ value, disabled, placeholder, ariaLabel, onChange, onFocus, onBlur, scrollRef, onScroll }) {
       const ref = React.useRef(undefined)
+      const attachRef = node => {
+        ref.current = node
+        if (scrollRef !== undefined && scrollRef !== null) scrollRef.current = node
+      }
       React.useLayoutEffect(() => {
         const element = ref.current
         if (element === undefined || element === null) return
@@ -1057,7 +1476,7 @@ window.__ModuleLoader__.load({
         element.style.height = `${Math.min(element.scrollHeight, TEXTAREA_MAX_PX)}px`
       }, [value])
       return h('textarea', {
-        ref,
+        ref: attachRef,
         className: 'dsh-hitl-textarea',
         value,
         rows: 1,
@@ -1068,6 +1487,7 @@ window.__ModuleLoader__.load({
         onChange: event => { onChange(event.target.value) },
         onFocus,
         onBlur,
+        ...(onScroll === undefined ? {} : { onScroll }),
       })
     }
 
@@ -1099,19 +1519,62 @@ window.__ModuleLoader__.load({
     function MarkdownField({ field, value, editable, t, onChange, onFocus, onBlur }) {
       const [mode, setMode] = React.useState('preview')
       const rootRef = React.useRef(undefined)
-      const anchorRef = React.useRef(undefined)
-      // Runs before paint, so the restored position is the one the reader sees.
+      const previewRef = React.useRef(undefined)
+      const editorRef = React.useRef(undefined)
+      const outerAnchorRef = React.useRef(undefined)
+      const lineAnchorRef = React.useRef(undefined)
+      const syncGuardRef = React.useRef(undefined)
+      const valueRef = React.useRef(value)
+      valueRef.current = value
+      // Runs before paint, so the restored positions are the ones the reader sees.
+      // Preview, edit and both split panes share one source-line anchor; the
+      // outer proposal scroller keeps its own pixel position too.
       React.useLayoutEffect(() => {
-        const anchor = anchorRef.current
-        if (anchor === undefined) return
-        anchorRef.current = undefined
-        const scroller = scrollableAncestor(rootRef.current)
-        if (scroller !== undefined) scroller.scrollTop = anchor
+        const line = lineAnchorRef.current
+        lineAnchorRef.current = undefined
+        if (line !== undefined) {
+          applyAnchorLine(editorRef.current, line, valueRef.current)
+          applyAnchorLine(previewRef.current, line, valueRef.current)
+        }
+        const outer = outerAnchorRef.current
+        outerAnchorRef.current = undefined
+        if (outer !== undefined) {
+          const scroller = scrollableAncestor(rootRef.current)
+          if (scroller !== undefined) scroller.scrollTop = outer
+        }
       }, [mode])
+      // Side by side: after an edit the rendered pane follows the source pane.
+      React.useLayoutEffect(() => {
+        if (mode !== 'split') return
+        const source = editorRef.current
+        const preview = previewRef.current
+        if (source === undefined || source === null || preview === undefined || preview === null) return
+        const line = readAnchorLine(source, valueRef.current)
+        applyAnchorLine(preview, line, valueRef.current)
+      }, [value, mode])
       const switchMode = id => {
+        if (id === mode) return
+        const current = editorRef.current ?? previewRef.current
+        if (current !== undefined && current !== null) lineAnchorRef.current = readAnchorLine(current, valueRef.current)
         const scroller = scrollableAncestor(rootRef.current)
-        anchorRef.current = scroller === undefined ? undefined : scroller.scrollTop
+        outerAnchorRef.current = scroller === undefined ? undefined : scroller.scrollTop
         setMode(id)
+      }
+      // Keep the two split panes on the same source line. A programmatic write
+      // to the other pane comes back as its own scroll event; the guard drops
+      // that echo without swallowing a real user scroll.
+      const syncFrom = source => {
+        if (mode !== 'split' || source === undefined || source === null) return
+        const guard = syncGuardRef.current
+        if (guard !== undefined && guard.element === source) {
+          syncGuardRef.current = undefined
+          if (Math.abs(source.scrollTop - guard.top) <= 1) return
+        }
+        const target = source === editorRef.current ? previewRef.current : editorRef.current
+        if (target === undefined || target === null) return
+        const line = readAnchorLine(source, valueRef.current)
+        applyAnchorLine(target, line, valueRef.current)
+        syncGuardRef.current = { element: target, top: target.scrollTop }
       }
       const html = React.useMemo(() => renderMarkdownHtml(value), [value])
       const tab = (id, label) => h('button', {
@@ -1128,18 +1591,25 @@ window.__ModuleLoader__.load({
           onChange,
           onFocus,
           onBlur,
+          scrollRef: editorRef,
+          ...(mode === 'split' ? { onScroll: event => { syncFrom(event.currentTarget) } } : {}),
         })
         // A read-only source pane is a block, not a disabled input: disabled
         // text is neither selectable nor copyable in a browser, and the panel
         // would be showing text it refuses to let anyone take away.
         : h('pre', {
+          ref: editorRef,
           className: 'dsh-hitl-pre',
           'aria-label': t('aria.field', { title: field.title }),
+          ...(mode === 'split' ? { onScroll: event => { syncFrom(event.currentTarget) } } : {}),
         }, value)
       const preview = h('div', {
+        ref: previewRef,
+        'data-pane': 'preview',
         className: 'dsh-hitl-markdown',
+        ...(mode === 'split' ? { onScroll: event => { syncFrom(event.currentTarget) } } : {}),
         // Every tag here is emitted by renderMarkdownHtml, which escapes first.
-        dangerouslySetInnerHTML: { __html: value.trim() === '' ? `<p class="dsh-hitl-p">${escapeHtml(t('markdown.empty'))}</p>` : html },
+        dangerouslySetInnerHTML: { __html: value.trim() === '' ? `<p class="dsh-hitl-p" data-line="0">${escapeHtml(t('markdown.empty'))}</p>` : html },
       })
       const modes = editable ? ['preview', 'edit', 'split'] : ['preview', 'split']
       const labels = { edit: t('markdown.edit'), preview: t('markdown.preview'), split: t('markdown.split') }
@@ -1714,9 +2184,18 @@ window.__ModuleLoader__.load({
 .dsh-hitl-list{margin:8px 0;padding-left:18px}
 .dsh-hitl-list li:not(:first-child){margin-top:4px}
 .dsh-hitl-list li::marker{color:var(--dsw-alias-label-secondary)}
+.dsh-hitl-list>li.dsh-hitl-task{list-style:none}
+.dsh-hitl-task-box{margin:0 4px 0 0;vertical-align:middle;accent-color:var(--dsw-alias-button-primary-fill)}
 .dsh-hitl-quote{margin:8px 0;padding-left:12px;border-left:2px solid var(--dsw-alias-label-caption);color:var(--dsw-alias-label-secondary)}
 .dsh-hitl-hr{display:block;border:none;height:.5px;margin:16px 0;background:var(--dsw-alias-border-l2)}
 .dsh-hitl-link{color:var(--dsw-alias-link)}
+.dsh-hitl-img{max-width:100%;height:auto;border-radius:6px;vertical-align:top}
+.dsh-hitl-table-wrap{margin:8px 0;overflow-x:auto}
+.dsh-hitl-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.6}
+.dsh-hitl-table th,.dsh-hitl-table td{padding:4px 8px;border:1px solid var(--dsw-alias-border-l2);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.dsh-hitl-table th{background:var(--dsw-alias-bg-layer-3);font-weight:600}
+.dsh-hitl-table th.is-center,.dsh-hitl-table td.is-center{text-align:center}
+.dsh-hitl-table th.is-right,.dsh-hitl-table td.is-right{text-align:right}
 .dsh-hitl-diff{display:flex;flex-direction:column;gap:4px}
 .dsh-hitl-diff-head{font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .dsh-hitl-diff-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-border-l2);overflow:auto;max-height:320px}
@@ -1915,7 +2394,7 @@ window.__ModuleLoader__.load({
       inject,
       apply,
       /** Pure helpers, exported for the host-side tests of this file. */
-      __test: { escapeHtml, renderMarkdownHtml, diffLines, formatRemaining, primaryLabel, changedFields, isFieldEditable, countdownTone, streamStale, deadlineOf, reconcileClock, shortSession, filingSessions, isForeignRequest, noticeVisible, createSeat, isObscured, claimsEditable, PendingHitl, PendingHitlView, createStore, createConnection, zh, en },
+      __test: { escapeHtml, renderInline, renderMarkdownHtml, splitTableRow, lineFromStops, offsetFromLine, diffLines, formatRemaining, primaryLabel, changedFields, isFieldEditable, countdownTone, streamStale, deadlineOf, reconcileClock, shortSession, filingSessions, isForeignRequest, noticeVisible, createSeat, isObscured, claimsEditable, PendingHitl, PendingHitlView, createStore, createConnection, zh, en },
     }
   },
 })

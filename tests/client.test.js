@@ -47,9 +47,9 @@ describe('client: escaping and markdown', () => {
 
   it('renders the supported block forms', () => {
     const html = client.renderMarkdownHtml(['# Title', '', '- one', '- two', '', '> quoted', '', '```js', 'const a = 1', '```'].join('\n'))
-    assert.equal(html.includes('<h3 class="dsh-hitl-h">Title</h3>'), true)
-    assert.equal(html.includes('<ul class="dsh-hitl-list"><li>one</li><li>two</li></ul>'), true)
-    assert.equal(html.includes('<blockquote class="dsh-hitl-quote">quoted</blockquote>'), true)
+    assert.equal(html.includes('<h3 class="dsh-hitl-h" data-line="0">Title</h3>'), true)
+    assert.equal(html.includes('<ul class="dsh-hitl-list"><li data-line="2">one</li><li data-line="3">two</li></ul>'), true)
+    assert.equal(html.includes('<blockquote class="dsh-hitl-quote" data-line="5">quoted</blockquote>'), true)
     assert.equal(html.includes('data-lang="js"'), true)
     assert.equal(html.includes('const a = 1'), true)
   })
@@ -77,6 +77,92 @@ describe('client: escaping and markdown', () => {
 
   it('handles an empty document', () => {
     assert.equal(client.renderMarkdownHtml(''), '')
+  })
+
+  it('renders GFM tables with alignment, inline markup and escaped pipes', () => {
+    const html = client.renderMarkdownHtml([
+      '| Name | Score | Note |',
+      '| :--- | ---: | :---: |',
+      '| A | 10 | `a|b` |',
+      '| **B** | 20 | x \\| y |',
+    ].join('\n'))
+    assert.equal(html.includes('<div class="dsh-hitl-table-wrap"><table class="dsh-hitl-table">'), true)
+    assert.equal(html.includes('<thead><tr data-line="0"><th>Name</th><th class="is-right">Score</th><th class="is-center">Note</th></tr></thead>'), true)
+    assert.equal(html.includes('<td>A</td><td class="is-right">10</td><td class="is-center"><code class="dsh-hitl-code">a|b</code></td>'), true)
+    assert.equal(html.includes('<td><strong>B</strong></td><td class="is-right">20</td><td class="is-center">x | y</td>'), true)
+  })
+
+  it('does not treat malformed tables as tables', () => {
+    const mismatch = client.renderMarkdownHtml('| a | b |\n| --- |')
+    assert.equal(mismatch.includes('<table'), false)
+    assert.equal(mismatch.includes('<p class="dsh-hitl-p" data-line="0">'), true)
+    const noDelimiter = client.renderMarkdownHtml('a | b\nc | d')
+    assert.equal(noDelimiter.includes('<table'), false)
+  })
+
+  it('escapes table cell HTML and drops unsafe cell links', () => {
+    const html = client.renderMarkdownHtml('| x |\n| --- |\n| <img src=x onerror=alert(1)> |\n| [x](javascript:alert(1)) |')
+    assert.equal(html.includes('<img'), false)
+    assert.equal(html.includes('&lt;img src=x onerror=alert(1)&gt;'), true)
+    assert.equal(html.includes('javascript:'), true)
+    assert.equal(html.includes('<a '), false)
+  })
+
+  it('keeps a table out of a preceding paragraph', () => {
+    const html = client.renderMarkdownHtml('intro\n| a | b |\n| --- | --- |\n| 1 | 2 |')
+    assert.equal(html.includes('</p><div class="dsh-hitl-table-wrap">'), true)
+  })
+
+  it('renders task lists and strikethrough, and protects inline code', () => {
+    const html = client.renderMarkdownHtml('- [x] done\n- [ ] later\n\n~~gone~~ and `**not bold**`')
+    assert.equal(html.includes('<li class="dsh-hitl-task" data-line="0"><input class="dsh-hitl-task-box" type="checkbox" disabled checked/>done</li>'), true)
+    assert.equal(html.includes('<li class="dsh-hitl-task" data-line="1"><input class="dsh-hitl-task-box" type="checkbox" disabled/>later</li>'), true)
+    assert.equal(html.includes('<del>gone</del>'), true)
+    assert.equal(html.includes('<code class="dsh-hitl-code">**not bold**</code>'), true)
+    assert.equal(html.includes('<strong>not bold</strong>'), false)
+  })
+
+  it('clamps deep headings to h6 and renders autolinks safely', () => {
+    const html = client.renderMarkdownHtml('###### six\n\n<https://example.com>\n\n<mailto:a@b.c>')
+    assert.equal(html.includes('<h6 class="dsh-hitl-h" data-line="0">six</h6>'), true)
+    assert.equal(html.includes('href="https://example.com"'), true)
+    assert.equal(html.includes('href="mailto:a@b.c"'), true)
+  })
+
+  it('renders underscores and images without allowing unsafe sources', () => {
+    const html = client.renderInline('__bold__ and _em_ and foo_bar_baz')
+    assert.equal(html.includes('<strong>bold</strong>'), true)
+    assert.equal(html.includes('<em>em</em>'), true)
+    assert.equal(html.includes('foo_bar_baz'), true)
+    const image = client.renderInline('![alt](https://example.com/a.png)')
+    assert.equal(image.includes('<img class="dsh-hitl-img" src="https://example.com/a.png" alt="alt"'), true)
+    const unsafe = client.renderInline('![alt](javascript:alert(1))')
+    assert.equal(unsafe.includes('<img'), false)
+  })
+})
+
+describe('client: scroll anchor math', () => {
+  const stops = [{ line: 0, top: 0 }, { line: 4, top: 80 }, { line: 10, top: 200 }]
+
+  it('maps offsets to fractional source lines and back', () => {
+    assert.equal(client.lineFromStops(stops, 0, 10), 0)
+    assert.equal(client.lineFromStops(stops, 40, 10), 2)
+    assert.equal(client.lineFromStops(stops, 80, 10), 4)
+    assert.equal(client.offsetFromLine(stops, 2, 10), 40)
+    assert.equal(client.offsetFromLine(stops, 4, 10), 80)
+    assert.equal(client.offsetFromLine(stops, 10, 10), 200)
+  })
+
+  it('clamps out-of-range offsets and lines', () => {
+    assert.equal(client.lineFromStops(stops, -20, 10), 0)
+    assert.equal(client.lineFromStops(stops, 999, 10), 10)
+    assert.equal(client.offsetFromLine(stops, -3, 10), 0)
+    assert.equal(client.offsetFromLine(stops, 50, 10), 200)
+  })
+
+  it('returns zero for unmapped stops', () => {
+    assert.equal(client.lineFromStops([], 20, 5), 0)
+    assert.equal(client.offsetFromLine([], 2, 5), 0)
   })
 })
 
