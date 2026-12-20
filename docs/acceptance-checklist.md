@@ -1,15 +1,17 @@
 # dsh-hitl 移动端审批验收清单
 
-> 测试对象：本地 `main`（提交 `3c366b4`）+ 工作区未发布改动
+> 测试对象：本地 `main`（功能提交 `bad41e9`，验收记录 `a7e4a2a`）
 > 本地 profile：`web`（DSH `0.3.0-rc.4`）
-> 状态：**未发布 npm**；本机已把 `dsh-hitl` 从 npm `0.4.0` 切换为本地目录链接，重启 DSH 后生效。
+> 状态：下次发布前可复用本清单；本机已把 `dsh-hitl` 从 npm `0.4.0` 切换为本地目录链接。
 >
 > 使用方式：`[x]` = 已自动验证通过；`[ ]` = 待验收；`[~]` = 可选 / 自动化已覆盖但未在真实 QQ 上点按。
+>
+> **流程约定**：HITL 工具调用会阻塞等待决策。每次先由验收人收到“下一条测什么 + 怎么操作”的说明，再回复“开始”触发请求；不要先点面板后看说明。
 
 ## 0. 启动与安装（先做这一组）
 
 - [x] **0.1 自动化测试**
-  `npm test`：194 个用例全部通过（49 suites），其中 `tests/mobile.test.js` 17 个用例覆盖配置、纯文本摘要、截断/查看全文、按钮与自由文本映射、官方 `user-questions` 桥接、失败关闭、同会话排队。
+  `npm test`：196 个用例全部通过（49 suites），其中 `tests/mobile.test.js` 19 个用例覆盖配置、纯文本/Markdown 摘要、截断/查看全文、按钮与自由文本映射、官方 `user-questions` 桥接、失败关闭、同会话排队。
 - [x] **0.2 语法检查**
   `node --check index.js client.js lib/*.js` 通过。
 - [x] **0.3 本地安装**
@@ -136,14 +138,30 @@
 
 ---
 
+## 8. 本次踩过的坑与回归要点（发布前必读）
+
+1. **QQ 群聊不会主动发起回合**：QQ 群会话里的消息必须真的从 QQ 群进入（消息来源带 `[用户 (...)]` 文本、`source.kind = user`、没有 `rpcId`），`im-qqbot` 才会把这一轮当作 QQ 回合，官方的 `user-questions/request` 才有目标把卡片推到群里。  
+   如果从 Web/桌面给同一个群会话发消息，这一轮会被当作 external；默认 `proactiveDelivery.externalTurns: c2c` 不会把问题推到群聊。验收移动端卡片时，请在 **QQ 群里发“开始”**。若确实需要网页发起的群聊回合也推送，要在 `im-qqbot` 配置里把 `proactiveDelivery.externalTurns` 设为 `all`。
+2. **DSH 重启后必须刷新 Web 页面**：HITL 决策 token 每进程重新生成，旧页面不会注入新的 `window.__DSH_HITL__`，连不上 HITL 客户端时就只剩宿主自带的官方 user-questions 面板。刷新后才会恢复完整 HITL 面板、不出现双卡。
+3. **`im-qqbot` 重启后可能“active 但没工作”**：本次遇到插件状态 active、但 Agent 工具列表里没有 `qqbot_send_file` / `qqbot_describe_image`，QQ 消息也没走 QQ 入站路径。处理方式：用插件管理器重新加载 `im-qqbot`（`set_plugin` enabled true）或重启 DSH；恢复后 Agent 工具列表重新出现 QQ 工具。
+4. **怎么判断消息来源**：看当前 session 的 `user/message` 事件——`source` 里有 `rpcId` / `clientTimeZone` 通常是 Web/API 输入；纯文本前带 `[用户名 (openid)]`、`source.kind = user` 且无 `rpcId` 通常是 QQ 机器人入站。
+5. **QQ 内联按钮会降级**：QQ 群聊里按钮/键盘可能因平台按钮模板或权限限制发送失败，`dsh-qqbot` 会自动降级为“回复编号选择”的纯文本（`1. 同意`、`2. 拒绝`、截断时 `3. 查看全文`）。这属于 QQ 适配器/平台限制；验收时以编号回复能完成任务为准，不要把“没有按钮”误判成 HITL 失败。
+6. **HITL 工具调用会阻塞当前回合**：不要在同一个回合里先触发工具再发验收说明；先单独发说明，等“开始”再触发。否则用户先看到面板、点完才看到说明。
+7. **跨端结算后的移动端旧消息**：网页端先答后，QQ 里那条问题消息可能仍显示成待处理（现无编辑/撤回或回发“已处理”的通知，已记为 Wish Issue #6）；桥接诊断会显示 `mobile.last.phase = aborted / ASK_ABORTED`。这不代表工具被重复执行。
+8. **`mobile.format` 默认 `plain`**：`plain` 把 Markdown 压平成文本，兼容不能渲染富文本的平台；QQ 可在 profile 的 `hitl.mobile.format` 设为 `markdown` 获取富文本（本次已在本机开启并验收通过）。HTML 标签会被去掉，不安全链接只保留文字。
+9. **移动端诊断**：`/dsh-hitl/status` 的 `mobile` 字段可看 `enabled` / `service` / `active` / `queued` / `asks` / `last`；`asks` 每轮问题递增，`last.phase` 为 `answered` / `aborted` / `error`，`last.questionId` 末尾 `:1` 表示“查看全文”的第二轮。
+10. **每次验收后清理测试数据**：`knowledge-trees/hitl-acceptance-test.md`、测试用 `index.md` 和空目录不要留在工作区。
+
+---
+
 ## 自动检查记录
 
 命令：`cd dsh-hitl && npm run check`
 
 ```
-ℹ tests 194
+ℹ tests 196
 ℹ suites 49
-ℹ pass 194
+ℹ pass 196
 ℹ fail 0
 ```
 
