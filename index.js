@@ -24,6 +24,7 @@ import {
 import {
   buildRequest, capReason, describeDecision, hasComputed, isRevision, resolveFields, revisionContext,
 } from './lib/fields.js'
+import { buildMobileQuestion, decisionFromAnswer, normalizeMobile } from './lib/mobile.js'
 import { DEFAULT_HOLD_GRACE_MS, createPendingRegistry } from './lib/pending.js'
 import { matchMount, mountApplies, normalizeMount, normalizeProtectList } from './lib/resolve.js'
 
@@ -82,7 +83,7 @@ function processTokens() {
 /**
  * Register the HITL host half.
  * @param ctx - host Cordis context of this plugin row.
- * @param config - `{ protect, endpoint, holdGraceMs }` from the row.
+ * @param config - `{ protect, endpoint, holdGraceMs, mobile }` from the row.
  */
 export function apply(ctx, config = {}) {
   const options = config === null || typeof config !== 'object' ? {} : config
@@ -109,6 +110,13 @@ export function apply(ctx, config = {}) {
   const clients = new Set()
   const resolvers = new Map()
   const cleanups = new Map()
+  const mobile = normalizeMobile(options.mobile, warn)
+  const mobileQueues = new Map()
+  const mobileBridges = new Map()
+  const mobileRequests = new Map()
+  const unavailableReasons = new Map()
+  let userQuestionsService
+  let shuttingDown = false
   // Revision context for `allow-and-inform`, keyed by the execution object the
   // pipeline carries from `tools/pre-execute` through `tools/post-execute`.
   // A WeakMap, not a callId-keyed Map: if a call is allowed and then never
@@ -118,9 +126,25 @@ export function apply(ctx, config = {}) {
   // is nothing to leak and nothing to remember to clean up.
   const revisions = new WeakMap()
 
+  // The official question seam is optional: a profile without the
+  // user-questions service keeps the browser panel and simply has no mobile
+  // transport. Adapters (QQ, Lark, ...) answer the same official waterfall.
+  ctx.inject(['userQuestions'], (scope) => {
+    userQuestionsService = scope.userQuestions
+    scope.effect(() => () => {
+      userQuestionsService = undefined
+    }, 'dsh-hitl: mobile question transport')
+  })
+
   const registry = createPendingRegistry({
     holdGraceMs: positiveInteger(options.holdGraceMs, DEFAULT_HOLD_GRACE_MS),
     onSettle: (entry, settlement) => {
+      const unavailable = unavailableReasons.get(entry.id)
+      if (unavailable !== undefined) {
+        unavailableReasons.delete(entry.id)
+        settlement = { ...settlement, unavailable }
+      }
+      stopMobile(entry.id)
       const cleanup = cleanups.get(entry.id)
       if (cleanup !== undefined) {
         cleanups.delete(entry.id)
@@ -152,6 +176,150 @@ export function apply(ctx, config = {}) {
     const remainingMs = registry.remaining(request.id)
     if (remainingMs === null) return request
     return { ...request, countdown: { ...request.countdown, remainingMs, held: registry.held(request.id) } }
+  }
+
+  /** Whether one request can be handed to the official mobile question seam. */
+  function mobileEligible(exec) {
+    if (shuttingDown || !mobile.enabled || userQuestionsService === undefined) return false
+    const agent = exec?.agent
+    if (agent === undefined || agent === null) return false
+    // userQuestions.ask refuses subagent callers; do not open a doomed bridge.
+    if (agent.session?.header?.origin === 'subagent') return false
+    return true
+  }
+
+  /** Queue one request for its Session's mobile question. */
+  function startMobile(id, exec, request, mount) {
+    if (!mobileEligible(exec)) return
+    mobileRequests.set(id, { exec, request, mount })
+    const sessionId = request.sessionId
+    let queue = mobileQueues.get(sessionId)
+    if (queue === undefined) {
+      queue = { active: undefined, ids: [] }
+      mobileQueues.set(sessionId, queue)
+    }
+    if (queue.active === id || queue.ids.includes(id)) return
+    queue.ids.push(id)
+    pumpMobile(sessionId)
+  }
+
+  /** Start the earliest waiting mobile question for one Session. */
+  function pumpMobile(sessionId) {
+    if (shuttingDown) return
+    const queue = mobileQueues.get(sessionId)
+    if (queue === undefined || queue.active !== undefined) return
+    while (queue.ids.length > 0) {
+      const id = queue.ids.shift()
+      if (!registry.has(id)) {
+        mobileRequests.delete(id)
+        continue
+      }
+      const entry = mobileRequests.get(id)
+      if (entry === undefined) continue
+      queue.active = id
+      void runMobile(id, sessionId, entry).catch((error) => {
+        warn(`the mobile question for ${id} failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+      return
+    }
+    mobileQueues.delete(sessionId)
+  }
+
+  /** Forget one request's mobile bridge (settled, timed out, or unloaded). */
+  function stopMobile(id) {
+    const entry = mobileRequests.get(id)
+    mobileRequests.delete(id)
+    const bridge = mobileBridges.get(id)
+    if (bridge !== undefined) {
+      mobileBridges.delete(id)
+      try {
+        bridge.controller.abort()
+      } catch {
+        /* already aborted */
+      }
+    }
+    const sessionId = entry?.request?.sessionId
+    if (sessionId === undefined) return
+    const queue = mobileQueues.get(sessionId)
+    if (queue === undefined) return
+    queue.ids = queue.ids.filter(item => item !== id)
+    if (queue.active === id) {
+      queue.active = undefined
+      pumpMobile(sessionId)
+    } else if (queue.active === undefined && queue.ids.length === 0) {
+      mobileQueues.delete(sessionId)
+    }
+  }
+
+  /**
+   * Drive one mobile question through the official user-questions waterfall.
+   * A second ask carries the full text when the user picked the expand option.
+   */
+  async function runMobile(id, sessionId, entry) {
+    const controller = new AbortController()
+    mobileBridges.set(id, { controller, sessionId })
+    let expanded = false
+    let round = 0
+    try {
+      for (;;) {
+        if (!registry.has(id) || controller.signal.aborted) return
+        const service = userQuestionsService
+        if (service === undefined || typeof service.ask !== 'function') {
+          throw new Error('the user-questions service is unavailable')
+        }
+        const view = buildMobileQuestion(liveRequest(entry.request), mobile, expanded)
+        // A fresh id per round keeps an old card's buttons from answering the
+        // expanded question (QQ and Lark correlate clicks by question id).
+        const questionId = `${id}:${round}`
+        round += 1
+        const answer = await service.ask({
+          agent: entry.exec.agent,
+          questions: [{
+            id: questionId,
+            header: view.header,
+            question: view.question,
+            options: view.options,
+          }],
+          signal: controller.signal,
+        })
+        if (!registry.has(id) || controller.signal.aborted) return
+        const result = decisionFromAnswer(answer, view)
+        if (result === undefined) {
+          registry.settle(id, { kind: 'reject' })
+          return
+        }
+        if (result.kind === 'expand') {
+          if (expanded) {
+            registry.settle(id, { kind: 'reject' })
+            return
+          }
+          expanded = true
+          continue
+        }
+        registry.settle(id, result.decision)
+        return
+      }
+    } catch (error) {
+      if (controller.signal.aborted || !registry.has(id)) return
+      const code = error !== null && typeof error === 'object' ? error.code : undefined
+      if (clients.size === 0 && entry.mount.options.whenUnavailable === 'reject') {
+        unavailableReasons.set(id, 'no browser or mobile answerer is connected to decide')
+        registry.abort(id, OUTCOMES.host)
+        return
+      }
+      if (code !== 'NO_PROVIDER' && code !== 'DELEGATED_CALLER' && code !== 'CALLER_NOT_LIVE' && code !== 'ASK_ABORTED') {
+        warn(`the mobile question for ${id} failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    } finally {
+      const bridge = mobileBridges.get(id)
+      if (bridge !== undefined && bridge.controller === controller) mobileBridges.delete(id)
+      mobileRequests.delete(id)
+      const queue = mobileQueues.get(sessionId)
+      if (queue !== undefined && queue.active === id) {
+        queue.active = undefined
+        pumpMobile(sessionId)
+      }
+    }
   }
 
   /** Push one frame to every connected browser, dropping the ones that fail. */
@@ -288,6 +456,7 @@ export function apply(ctx, config = {}) {
         }
       }
       broadcast(frameRequest(liveRequest(request)))
+      startMobile(id, exec, request, mount)
     })
   }
 
@@ -300,6 +469,7 @@ export function apply(ctx, config = {}) {
    * @returns the decision the tool registry applies.
    */
   function toPreToolDecision(exec, request, mount, settlement) {
+    if (settlement.unavailable !== undefined) return unavailable(exec, settlement.unavailable)
     if (settlement.decision.kind === 'approve') return { kind: 'allow' }
     if (settlement.decision.kind === 'cancel') return { kind: 'cancel' }
     const revising = isRevision(settlement.decision)
@@ -350,7 +520,7 @@ export function apply(ctx, config = {}) {
       warn(`tool ${JSON.stringify(exec.name)} is mounted on HITL but its call carries no agent to route a decision through`)
       return unavailable(exec, 'the call has no agent to route a decision through')
     }
-    if (clients.size === 0 && mount.options.whenUnavailable === 'reject') {
+    if (clients.size === 0 && mount.options.whenUnavailable === 'reject' && !mobileEligible(exec)) {
       warn(`tool ${JSON.stringify(exec.name)} needs a human decision but no browser is connected`)
       return unavailable(exec, 'no browser is connected to decide')
     }
@@ -643,6 +813,18 @@ export function apply(ctx, config = {}) {
   }, 'dsh-hitl: hitl service')
 
   ctx.effect(() => () => {
+    shuttingDown = true
+    for (const bridge of [...mobileBridges.values()]) {
+      try {
+        bridge.controller.abort()
+      } catch {
+        /* already aborted */
+      }
+    }
+    mobileBridges.clear()
+    mobileRequests.clear()
+    mobileQueues.clear()
+    unavailableReasons.clear()
     registry.drain(OUTCOMES.host)
     // End, do not merely forget: a reload leaves each open socket owned by a
     // dead closure, and a browser cannot see that. Closing it makes the browser

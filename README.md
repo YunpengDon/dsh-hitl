@@ -19,6 +19,7 @@ English | [中文](README.zh.md)
 - **Modify mode**: once you edit proposal text, the primary button turns from 【Approve】 into 【Modify】 — your edit goes back to the agent as a revision request;
 - **Rejection with feedback**: 【Reject】 can carry a **feedback box**, and what you write there reaches the agent together with the rejection — it knows "don't do it" *and* "why not";
 - **Configurable countdown**: a **countdown** plus three endings (**approve automatically / reject automatically / report the timeout to the agent**).
+- **Mobile / IM ready**: every pending request is also offered as a compact plain-text question through DSH's official `user-questions/request` seam, so QQ, Lark/Feishu and other adapters that answer official user questions deliver it to the Session's bound chat with inline buttons — no platform-specific code in this plugin.
 
 
 ## Compatibility
@@ -78,6 +79,13 @@ Once installed:
         title: Confirm before running    # panel title (bold, wraps)
         countdown: { seconds: 30, action: reject }
         reject: { feedback: true }      # show the feedback box on reject
+    mobile:                              # optional: mobile / IM question bridge
+      enabled: true
+      maxChars: 600                      # compact plain-text budget
+      maxLines: 12
+      expandedMaxChars: 4000             # budget after 【Show full text】
+      expandedMaxLines: 200
+      labels: { approve: Approve, reject: Reject, full: Show full text }
 ```
 
 > A patch that overrides a row replaces its **whole config**: restate every key you still want.
@@ -150,7 +158,7 @@ Without `fields`, the proposal is **every parameter of this call**:
 | `reject.feedbackPrompt` | string | built-in copy | Feedback box placeholder |
 | `reject.requireFeedback` | boolean | `false` | Feedback is required (an empty box is refused with a hint) |
 | `modify.mode` | `revise-request` \| `allow-and-inform` | `revise-request` | What 【Modify】 means after an edit; see §5 |
-| `whenUnavailable` | `reject` \| `wait` | `reject` | Behaviour with no browser connected: `reject` = fail-closed; `wait` = wait indefinitely, so **pair it with a `countdown`** or that call hangs until its Session ends (the host warns at mount time); see §7.1 |
+| `whenUnavailable` | `reject` \| `wait` | `reject` | Behaviour with no decision surface (no connected browser and no mobile answerer): `reject` = fail-closed; `wait` = wait indefinitely, so **pair it with a `countdown`** or that call hangs until its Session ends (the host warns at mount time); see §7.1 |
 | `enabled` | boolean \| `(exec) => boolean` | `true` | Turn a mount off temporarily / make it conditional |
 | `maxFieldChars` | number | `20000` | Per-field render cap; longer values are truncated with a note |
 | `resolveTimeoutMs` | number | `5000` | Bound on resolving one **computed** field; a timeout or a throw fails that field alone, never the call |
@@ -299,6 +307,18 @@ The panel follows the **application's current language** — not the mounting pl
 - **What is never localized**: `protect()`'s `title`, its `labels`, and every field `title`/`description` (that is the mounting plugin's own copy), the tool name, and the **raw argument values** in a proposal. Bilingual titles would have to be passed as separate strings per language by the mounting plugin.
 - **Host-half text aimed at the model is always English** (rejection reasons, timeout notices, revision notes), matching every other DSH pre-execution policy — it enters the model's context, not a human's interface.
 
+### 6.4 Mobile / IM approvals through the official question seam
+
+When DSH's official `userQuestions` service is present, every pending request is also issued as a normal `user-questions/request` question; no platform-specific code lives in this plugin.
+
+- **One compact plain-text card**: the host flattens the markdown subset to plain text, summarizes a diff as `change path (+N -M)` plus changed lines, and bounds the whole message (`mobile.maxChars` / `maxLines`, default 600 / 12). A truncated card ends with `…` and adds the 【Show full text】 option (`mobile.labels.full`); choosing it asks the same request again with the expanded budget (`expandedMaxChars` / `expandedMaxLines`).
+- **Actions**: the options are 【Approve】 and 【Reject】 (mount `buttons` override the labels; adjacent values fall back to `mobile.labels`). Picking one settles the same pending request exactly as the web panel does; a free-text reply becomes rejection feedback for the model. Modify remains a web-panel action.
+- **Any adapter answers**: the question carries the requesting Session's agent; whichever adapter owns that Session's bound chat (QQ bot, Lark/Feishu adapter, ...) delivers it with its own inline buttons and returns the official answer. This plugin stores no chat id and no platform name.
+- **One per Session**: when several requests wait on one Session, the oldest gets the mobile question first; the next is sent after the first settles. The web panel still shows the queue.
+- **Settling across surfaces**: a web answer aborts the official question (the adapter withdraws or ignores its card); a mobile answer settles the HITL request and the web panel closes. Countdown, hold and timeout policy remain the HITL host's single timer, and the question's `signal` follows request settlement.
+- **Fail-closed unchanged**: `whenUnavailable: reject` now rejects only when **no** decision surface can answer (no connected browser and no mobile answerer). If the official question call fails before an answerer accepts it and no browser is connected, the call is rejected as `HITL_UNAVAILABLE`.
+- **Subagent requests**: the official `userQuestions.ask` refuses subagent callers, so subagent-origin HITL requests stay on the web panel; without the `userQuestions` service the bridge is simply absent.
+
 ---
 
 ## 7. Security model and fail-closed
@@ -306,7 +326,7 @@ The panel follows the **application's current language** — not the mounting pl
 - Panel and host talk over **this plugin's own same-origin HTTP channel**: `GET <endpoint>/events` (SSE downlink, delivering a snapshot on connect) + `POST <endpoint>/decide` (JSON uplink). The default `endpoint` is `/dsh-hitl`.
 - The channel is protected by **one random token per process**, delivered through DSH's structured index-injection row (`webserver/index-inject`, `{kind:'global'}`) into the page's `window.__DSH_HITL__`; it is never logged and never written to disk.
 - The server also checks that the request comes from a loopback address, that a POST carries `content-type: application/json` and (when present) an `Origin` matching the Host, that the body stays under 256 KiB, and compares tokens with `timingSafeEqual`. Those checks stop *other web pages on the machine* (CSRF / DNS rebinding), not local processes — a local process can read `~/.dsh` anyway.
-- **With no browser connected the default is fail-closed**: a tool mounted behind HITL is rejected and the model sees `Error: HITL: no browser is connected to decide, so tool "x" did not run (fail-closed).` Set `whenUnavailable` to `wait` if it should wait forever in unattended runs instead.
+- **With no decision surface connected the default is fail-closed**: a tool mounted behind HITL is rejected when there is no connected browser **and** no mobile answerer, and the model sees `Error: HITL: no browser or mobile answerer is connected to decide, so tool "x" did not run (fail-closed).` Set `whenUnavailable` to `wait` if it should wait forever in unattended runs instead.
 - In a composition with no Web service at all (headless/TUI) the plugin **stays active and keeps gating** — "no UI, therefore no gate" is not this plugin's semantics.
 
 ### 7.1 The security boundary: what HITL stops and what it cannot
@@ -320,7 +340,7 @@ The panel follows the **application's current language** — not the mounting pl
 - **A human's approval is not a privilege escalation**: the sandbox, guards, hooks and approval still run afterwards (§8); and the
   reverse holds too — another pre-execution policy can refuse *before* this plugin is even asked. That was measured once:
   `fs-observation-policy` stopped a call before the human pressed 【Approve】, so no HITL panel ever appeared (§8).
-- **`whenUnavailable: wait` is fail-open**: with no browser connected the call simply waits, and without a `countdown` it waits until
+- **`whenUnavailable: wait` is fail-open**: with no decision surface connected the call simply waits, and without a `countdown` it waits until
   its Session ends. Use the fail-closed default (`reject`) when an unattended run must not stall, or pair `wait` with a `countdown`
   (the host warns at mount time when you do not).
 - **The local trust boundary**: the decision channel and `/status` answer loopback addresses only. Any process on this machine can
@@ -349,7 +369,7 @@ The panel follows the **application's current language** — not the mounting pl
 - **HITL is not a side-effect boundary** (see §7.1): it stops a call from starting and cannot roll back a side effect that already happened; how much it protects you depends on the matcher and on the tool's own design.
 - **Mount copy is not localized**: `title` / `labels` / field titles are strings the mounting plugin supplies; this plugin does not translate them and does not accept a `{zh, en}` map (see §6.3).
 - **No session audit event**: DSH does not let a plugin append new event types, so the decision trail lives only in the tool result (and, under `allow-and-inform`, in one user message).
-- **Only the Web UI has a panel**: under ACP/TUI/headless the mount's `whenUnavailable` decides (reject by default).
+- **The rich panel is Web-only**: IM/QQ/Lark adapters receive a compact plain-text question through DSH's official `user-questions/request` seam (approve, reject, full text and free-text rejection reasons); modifying fields and side-by-side markdown editing still need the Web panel. Subagent-origin requests are not pushed to mobile because the official question service refuses subagent callers.
 - **Only a same-origin Web deployment** (page and plugin routes on the same `dsh web` address); the Desktop worker form is unverified.
 - The user message under `allow-and-inform` is built by hand in the shape of `createUserMessage` (`{id, role:'user', source:{kind:'user'}, content}`), because a plain-JS plugin cannot import host factories.
 - The panel registers no global shortcuts (so it never steals the host's Enter/Esc); click the buttons.
@@ -363,7 +383,7 @@ The panel follows the **application's current language** — not the mounting pl
 
 | Symptom | Cause / what to do |
 |---|---|
-| The tool is rejected outright with `no browser is connected to decide` | The page is not on the decision channel: **refresh the page once** after installing, and confirm the browser console shows no 401 |
+| The tool is rejected outright with `no browser ... connected to decide` | The page is not on the decision channel and no mobile adapter answered the official question: **refresh the page once** after installing, or enable the intent/IM adapter for that Session; confirm the browser console shows no 401 |
 | The panel never appears and the tool just hangs | The request belongs to a Session you are not looking at. The plugin also files it under the Session you *are* looking at (§6.1), so this should not happen; if it does, look for the frame-level notice (§6.2) or switch to the asking Session |
 | A subagent's call is left hanging, or a subagent stalls the whole conversation | Expected: an in-process subagent's call really is gated, and the parent waits with it (§6.1). Give it a `countdown`, or answer in the panel/notice |
 | A tool inside an out-of-process subagent is not gated at all | Expected (§6.1): those tools run in another process and never pass `tools/pre-execute` |
@@ -419,20 +439,22 @@ Reply: `{ ok: true, accepted: true, held?, expiresAt? }` or
 
 ```text
 dsh-hitl/
-├── index.js                671   host half: service + gate + countdown/hold + SSE & decision routes + token injection
+├── index.js                853   host half: service + gate + countdown/hold + mobile question bridge + SSE & decision routes + token injection
 ├── client.js              2400   browser half: decision panel + frame-level notice (self-contained classic script, no imports)
 ├── lib/                          the host half's pure logic: no Cordis, no DOM, testable on its own
 │   ├── protocol.js         195   frame and uplink validation, limits, error codes (the single source of the protocol)
 │   ├── resolve.js          363   matcher compilation (name/glob/RegExp/predicate), option normalization and diagnostics
 │   ├── fields.js           449   default proposal derivation, diff pairing, computed-field resolution, decision → model-visible text
+│   ├── mobile.js           293   compact plain-text mobile view, diff digest, config, and answer mapping
 │   └── pending.js          217   the pending-decision state machine (injectable clock): countdown, hold, settle-once
 ├── locale/                       the plugin list's name and description (shape must be {"meta":{...}}, see §6.3)
 │   ├── en.json               6
 │   └── zh.json               6
 ├── docs/                         screenshot sources, deliberately NOT shipped: the README links the landing page instead
-├── tests/                        zero-dependency Node tests, 177 cases in total
+├── tests/                        zero-dependency Node tests, 193 cases in total
 │   ├── client.test.js      904   (75) the browser half's pure helpers + store / connection / seat
 │   ├── fields.test.js      387   (37) proposal derivation, computed fields and decision text
+│   ├── mobile.test.js      329   (16) plain-text mobile summary + the official user-questions bridge
 │   ├── pending.test.js     240   (18) the state machine (injected clock, no real waiting)
 │   ├── resolve.test.js     224   (22) matchers and option normalization
 │   ├── protocol.test.js    117   (16) frame and uplink validation
@@ -470,7 +492,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # syntax
-npm test                                     # 167 zero-dependency cases: pure functions, state machines, the channel
+npm test                                     # 193 zero-dependency cases: pure functions, state machines, the channel
 npm run check                                # both of the above (syntax + the whole suite)
 ```
 

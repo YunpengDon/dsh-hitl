@@ -20,6 +20,7 @@
 - **修改模式**：编辑过提案文本后，主按钮从【同意】变成【修改】——改动作为修订意见交回 Agent；
 - **带反馈文本的拒绝**：【拒绝】可以带一个**反馈栏**，在反馈栏中写下的意见会随拒绝一起交给 Agent——它知道"不要做"，也知道"为什么不要做"；
 - **支持倒计时配置**：可配置**倒计时**与三种结局（**自动同意 / 自动拒绝 / 把超时事件反馈给 Agent**）；
+- **移动端 / IM 可用**：每个待决策请求还会通过 DSH 官方的 `user-questions/request` 通道发成一条紧凑的纯文本问题；QQ、飞书/Lark 等实现了官方问答接口的适配器会把它发到会话绑定的聊天窗口并带内联按钮——本插件内部没有任何平台专用代码。
 
 
 ## 兼容性
@@ -83,6 +84,13 @@ dsh plugin --profile <你的 profile> add /path/to/dsh-hitl
         title: 执行命令前确认            # 面板标题（粗体、自动换行）
         countdown: { seconds: 30, action: reject }
         reject: { feedback: true }      # 拒绝时显示反馈栏
+    mobile:                              # 可选：移动端 / IM 推送（官方问答通道）
+      enabled: true
+      maxChars: 600                      # 紧凑纯文本上限
+      maxLines: 12
+      expandedMaxChars: 4000             # 点【查看全文】后的上限
+      expandedMaxLines: 200
+      labels: { approve: 同意, reject: 拒绝, full: 查看全文 }
 ```
 
 > patch 覆盖某一行时替换的是**整份 config**：改这一行就要把所有键重述一遍。
@@ -166,7 +174,7 @@ export function apply(ctx) {
 | `reject.feedbackPrompt` | string | 内置文案 | 反馈栏 placeholder |
 | `reject.requireFeedback` | boolean | `false` | 反馈必填（为空时拒绝按钮会提示） |
 | `modify.mode` | `revise-request` \| `allow-and-inform` | `revise-request` | 用户改了文本后点【修改】的语义，见 §5 |
-| `whenUnavailable` | `reject` \| `wait` | `reject` | 没有任何浏览器连接时的行为：`reject` = fail-closed；`wait` = 一直等，**务必配 `countdown`**，否则那次调用会挂到会话结束（挂载时宿主会给 `dsh-hitl:` 警告），见 §7.1 |
+| `whenUnavailable` | `reject` \| `wait` | `reject` | 没有任何决策入口（没有已连接浏览器，也没有移动端 answerer）时的行为：`reject` = fail-closed；`wait` = 一直等，**务必配 `countdown`**，否则那次调用会挂到会话结束（挂载时宿主会给 `dsh-hitl:` 警告），见 §7.1 |
 | `enabled` | boolean \| `(exec) => boolean` | `true` | 临时关闭 / 条件挂载 |
 | `maxFieldChars` | number | `20000` | 单字段渲染上限，超出会截断并提示 |
 | `resolveTimeoutMs` | number | `5000` | 单个**计算字段**的解析上限；超时或抛错只让那个字段显示失败，不阻断这次调用 |
@@ -362,6 +370,30 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 - **宿主半给模型看的文本固定英文**（拒绝理由、超时提示、修订说明），与 DSH 其它执行前策略一致——
   它进的是模型的上下文，不是人的界面。
 
+### 6.4 移动端 / IM 审批：走官方问答通道
+
+只要组合里有 DSH 官方的 `userQuestions` 服务，每个待决策请求还会被发成一条普通的
+`user-questions/request` 问题；本插件里没有平台专用代码。
+
+- **一条紧凑的纯文本卡片**：宿主把 markdown 子集压平成纯文本，diff 压成
+  `change path (+N -M)` 加变更行，再对整个消息做上限控制（`mobile.maxChars` / `maxLines`，默认 600 / 12）。
+  被截断时卡片末尾带 `…`，并多出【查看全文】选项（`mobile.labels.full`）；选中后会按放大后的预算
+  （`expandedMaxChars` / `expandedMaxLines`）重新发一次同一请求。
+- **动作**：选项是【同意】和【拒绝】（挂载的 `buttons` 覆盖标签，没设的取 `mobile.labels`）。
+  选中后与网页面板走同一个 pending 请求、同一套恰好一次的结算；直接回复文字会作为拒绝反馈交给模型。
+  修改字段仍然在网页面板里做。
+- **任意适配器都能接**：问题携带发起会话的 agent，哪个适配器拥有该会话绑定的聊天窗口
+  （QQ 机器人、飞书/Lark 适配器等），就由它带着自己的内联按钮发出去并把官方答案带回来。
+  本插件不保存聊天 id，也不知道平台名字。
+- **同一会话一次一个问题**：一个会话里同时有多个 pending 时，最早的先拿到移动端问题，前一个结算后才发下一个；
+  网页面板仍显示整个队列。
+- **跨端结算**：网页作答会 abort 官方问题（适配器撤回或忽略自己的卡片）；移动端作答会结算 HITL 请求并让网页面板关闭。
+  倒计时、hold 与超时策略仍然只有 HITL 宿主的一个计时器，问题的 `signal` 跟随请求结算。
+- **失败关闭不变**：`whenUnavailable: reject` 现在只在**没有任何**决策入口（没有已连接浏览器，也没有移动端 answerer）时拒绝；
+  如果官方问题调用在 answerer 接受前就失败且没有浏览器连接，这次调用以 `HITL_UNAVAILABLE` 拒绝。
+- **子代理请求**：官方 `userQuestions.ask` 不接受 subagent 调用者，所以子代理发起的 HITL 请求只在网页面板里处理；
+  组合里没有 `userQuestions` 服务时，这条桥接自然不存在。
+
 ---
 
 ## 7. 安全模型与失败关闭
@@ -373,8 +405,8 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 - 服务端还会校验：来源必须是回环地址；POST 必须带 `content-type: application/json` 与
   `Origin`（有的话）与 Host 同源；请求体上限 256 KiB；令牌比较用 `timingSafeEqual`。
   这些检查挡的是"本机别的网页"（CSRF / DNS rebinding），不是本机进程——本机进程本来就能读 `~/.dsh`。
-- **没有任何浏览器连接时默认 fail-closed**：挂载在 HITL 上的工具会被拒绝，
-  模型看到 `Error: HITL: no browser is connected to decide, so tool "x" did not run (fail-closed).`。
+- **没有任何决策入口时默认 fail-closed**：既没有已连接浏览器、也没有移动端 answerer 时，挂载在 HITL 上的工具会被拒绝，
+  模型看到 `Error: HITL: no browser or mobile answerer is connected to decide, so tool "x" did not run (fail-closed).`。
   想让它在无人值守时一直等，把 `whenUnavailable` 设为 `wait`。
 - 插件在没有任何 Web 服务的组合里（headless/TUI）**仍然激活并继续拦**——"没有 UI 就不拦"不是本插件的语义。
 
@@ -386,7 +418,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
   把 `bash` / `write` / `edit` 这类"入口即危险"的工具挂上是对的；若某个工具的风险要到执行中途才出现，HITL 只能替你决定"要不要开始"。
 - **用户的同意 ≠ 越权**：同意之后沙箱、guard、hooks、审批照常随后生效（§8）；反过来，别的执行前策略也可能**先于**本插件拒绝——
   实测过一次：`fs-observation-policy` 在用户点【同意】之前就把调用挡了，HITL 连面板都没弹（见 §8）。
-- **`whenUnavailable: wait` 是 fail-open**：没有任何浏览器连接时会一直等，没配 `countdown` 就是等到会话结束。
+- **`whenUnavailable: wait` 是 fail-open**：没有任何决策入口时会一直等，没配 `countdown` 就是等到会话结束。
   想让"无人值守也不卡死"，用默认的 `reject`，或者 `wait` + `countdown`（挂载时宿主会对这种组合给出警告）。
 - **本机信任边界**：决策通道与 `/status` 都只认回环地址。同机任意进程可以读 `/status`，它只含**挂载列表**与**待决策的
   工具名 / 会话 id / 剩余毫秒 / 是否暂停**——**没有工具参数，也没有令牌**。要把这个口子量准：同机进程本来就能读
@@ -413,7 +445,9 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 - **HITL 不是副作用边界**（见 §7.1）：它拦的是"调用开始之前"，回滚不了已经发生的副作用；安全性取决于 matcher 覆盖面与工具自身的设计。
 - **挂载文案不本地化**：`title` / `labels` / 字段标题都是挂载方给的字符串，本插件不翻译，也不接受 `{zh, en}` 映射（见 §6.3）。
 - **不写会话审计事件**：DSH 不允许插件追加新的事件类型，决策痕迹只存在于工具结果（和 `allow-and-inform` 的那条 user 消息）里。
-- **只有 Web 界面有面板**：ACP/TUI/headless 下按 `whenUnavailable` 处理（默认拒绝）。
+- **完整面板只有 Web 端有**：IM/QQ/飞书/Lark 适配器通过 DSH 官方的 `user-questions/request` 通道拿到紧凑的纯文本问题
+  （同意、拒绝、查看全文、直接回复文字作为拒绝原因）；修改字段和并排 markdown 编辑仍然需要 Web 面板。
+  官方问答服务不接受子代理调用者，所以子代理发起的请求不会推到移动端。
 - **只支持 Web 界面同源部署**（页面与插件路由同一个 `dsh web` 地址）；Desktop 的 worker 形态未验证。
 - `allow-and-inform` 模式下的那条 user 消息是按 `createUserMessage` 的形状手工构造的
   （`{id, role:'user', source:{kind:'user'}, content}`），因为纯 JS 插件不能 import 宿主工厂。
@@ -429,7 +463,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 
 | 症状 | 原因 / 处理 |
 |---|---|
-| 工具直接被拒绝，提示 `no browser is connected to decide` | 页面没连上决策通道：装完插件后**刷新一次页面**；确认浏览器控制台没有 401 |
+| 工具直接被拒绝，提示 `no browser ... connected to decide` | 页面没连上决策通道，且没有移动端适配器接手官方问题：装完插件后**刷新一次页面**，或确认该会话的 IM 适配器已启用；确认浏览器控制台没有 401 |
 | 面板一直不出现，工具一直卡着 | 该请求的会话不是你当前正在看的会话。本插件会把请求同时挂到你正在看的会话上（§6.1），所以正常情况下不会发生；真的没出现时，看帧级浮层（§6.2），或切到发起会话 |
 | 子代理的调用没人管 / 子代理卡住整轮对话 | 预期行为：同进程子代理的调用会真的拦下来，父代理一起等（§6.1）。给它配 `countdown`，或在面板/浮层上作答 |
 | 跨进程子代理里的工具完全不拦 | 预期行为（§6.1）：那些工具在别的进程里跑，不经过 `tools/pre-execute` |
@@ -485,20 +519,22 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 
 ```text
 dsh-hitl/
-├── index.js                671   宿主半：服务 + 门禁 + 倒计时/持握 + SSE/决策路由 + 令牌注入
+├── index.js                853   宿主半：服务 + 门禁 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 令牌注入
 ├── client.js              2400   浏览器半：决策面板 + 帧级浮层（自包含 classic script，无 import）
 ├── lib/                          宿主半的纯逻辑：不碰 Cordis、不碰 DOM，可单独跑测试
 │   ├── protocol.js         195   帧与上行校验、上限、错误码（协议规范的唯一出处）
 │   ├── resolve.js          363   matcher 编译（名字/通配/RegExp/谓词）、挂载选项归一化与诊断
 │   ├── fields.js           449   默认提案推导、diff 配对、计算字段解析、决策 → 模型可见文本
+│   ├── mobile.js           293   紧凑纯文本移动端视图、diff 摘要、配置与答案映射
 │   └── pending.js          217   待决策状态机（可注入时钟）：倒计时、持握、恰好一次的结算
 ├── locale/                       插件列表里的名字与简介（形状必须是 {"meta":{...}}，见 §6.3）
 │   ├── en.json               6
 │   └── zh.json               6
 ├── docs/                         截图源文件，**故意不进 npm 包**：README 改为链接 landing page
-├── tests/                        零依赖 Node 测试，共 177 个用例
+├── tests/                        零依赖 Node 测试，共 193 个用例
 │   ├── client.test.js      904   （75）浏览器半的纯函数 + store / connection / seat
 │   ├── fields.test.js      387   （37）提案推导、计算字段与决策文本
+│   ├── mobile.test.js      329   （16）移动端纯文本摘要 + 官方 user-questions 桥接
 │   ├── pending.test.js     240   （18）状态机（注入时钟，无真实等待）
 │   ├── resolve.test.js     224   （22）matcher 与选项归一化
 │   ├── protocol.test.js    117   （16）帧与上行校验
@@ -542,7 +578,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # 语法
-npm test                                     # 167 个纯函数/状态机/通道用例，零依赖
+npm test                                     # 193 个纯函数/状态机/通道用例，零依赖
 npm run check                                # 上面两步合起来（语法 + 全部用例）
 ```
 
