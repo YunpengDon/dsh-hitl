@@ -21,6 +21,7 @@
 - **带反馈文本的拒绝**：【拒绝】可以带一个**反馈栏**，在反馈栏中写下的意见会随拒绝一起交给 Agent——它知道"不要做"，也知道"为什么不要做"；
 - **支持倒计时配置**：可配置**倒计时**与三种结局（**自动同意 / 自动拒绝 / 把超时事件反馈给 Agent**）；
 - **移动端 / IM 可用**：每个待决策请求还会通过 DSH 官方的 `user-questions/request` 通道发成一条紧凑的纯文本问题；QQ、飞书/Lark 等实现了官方问答接口的适配器会把它发到会话绑定的聊天窗口并带内联按钮——本插件内部没有任何平台专用代码。
+- **按路径保护文件**：`fileProtect.paths` 或 `ctx.hitl.protectPath()` 可以保护文件、文件夹或 glob；会修改这些路径的工具调用（`write` / `edit` / `apply_patch` / `str_replace_editor` / shell 命令 / 自定义工具）都复用同一张决策卡。默认只保护变更，读取不触发；shell 命令扫描是保守启发式，见 §4。
 
 
 ## 兼容性
@@ -92,6 +93,15 @@ dsh plugin --profile <你的 profile> add /path/to/dsh-hitl
       expandedMaxChars: 4000             # 点【查看全文】后的上限
       expandedMaxLines: 200
       labels: { approve: 同意, reject: 拒绝, full: 查看全文 }
+    fileProtect:                         # 可选：按路径保护文件/文件夹/glob（只拦变更）
+      enabled: true
+      bash: true                         # false = 不扫描 shell 命令
+      paths:
+        - path: ~/notes/**               # 文件、目录、glob；目录会保护整个子树
+          label: 我的笔记                # 卡片里显示的保护项名称
+          title: 修改笔记前确认
+          countdown: { seconds: 120, action: reject }
+          reject: { feedback: true }
 ```
 
 > patch 覆盖某一行时替换的是**整份 config**：改这一行就要把所有键重述一遍。
@@ -135,6 +145,9 @@ export function apply(ctx) {
 |---|---|
 | `protect(matcher, options?, owner?)` | 挂载一个工具，返回 disposer。`owner` 需传入调用方自己的 ctx，用于把这次挂载的解绑登记到调用方插件的生命周期上：调用方被卸载 / 禁用 / 重载时自动移除；不传则挂载会活过调用方 |
 | `unprotect(matcher)` | 按 matcher 描述移除挂载，返回移除数量 |
+| `protectPath(path, options?, owner?)` | 保护一个文件、目录或 glob；`options` 与挂载选项相同，并支持 `label`。返回 disposer；`owner` 的语义与 `protect()` 相同 |
+| `unprotectPath(path)` | 按 `path` 原文移除受保护路径规则，返回移除数量 |
+| `listPaths()` | 当前所有受保护路径规则（诊断用） |
 | `list()` | 当前所有挂载（诊断用） |
 | `pending()` | 当前所有等待人类决策的请求（诊断用） |
 
@@ -179,6 +192,40 @@ export function apply(ctx) {
 | `enabled` | boolean \| `(exec) => boolean` | `true` | 临时关闭 / 条件挂载 |
 | `maxFieldChars` | number | `20000` | 单字段渲染上限，超出会截断并提示 |
 | `resolveTimeoutMs` | number | `5000` | 单个**计算字段**的解析上限；超时或抛错只让那个字段显示失败，不阻断这次调用 |
+
+### 文件保护（`fileProtect`）
+
+`protect` 按**工具名**拦；`fileProtect` 按**路径**拦。两者共用同一套待决策面板、倒计时、拒绝反馈、修改语义、移动端桥接和失败关闭策略：只要一次调用会改动受保护路径上的文件，就会出现决策卡。
+
+```yaml
+- id: hitl
+  config:
+    fileProtect:
+      enabled: true                    # 省略时：有 fileProtect 对象就默认开启
+      bash: true                       # false = 不扫描 shell 命令（控制台/命令里的路径不会被启发式检查）
+      paths:
+        - path: /home/me/notes         # 目录：保护整棵子树
+          label: 我的笔记
+          title: 修改笔记前确认
+          countdown: { seconds: 120, action: reject }
+          reject: { feedback: true }
+        - path: ~/secrets/*.env        # 支持 ~ / ~/、相对会话 cwd 的路径、glob
+          whenUnavailable: wait
+          countdown: { seconds: 300, action: reject }
+```
+
+`paths` 的每一项可以是路径字符串，也可以是对象：对象里的 `path` 必填，`label` 用于卡片里的受保护路径提示，其余键（`title` / `layout` / `labels` / `buttons` / `fields` / `diff` / `countdown` / `reject` / `modify` / `whenUnavailable` / `enabled` / `maxFieldChars` / `resolveTimeoutMs`）与 §4 的挂载选项完全一致。默认标题是 `修改受保护文件前确认`；有 `label` 时是 `修改「<label>」前确认`。卡片最前面会多一个只读的**受保护路径**字段，列出本次命中的路径和规则；其余字段仍按工具参数（或规则里显式配置的 `fields` / `diff`）显示。
+
+匹配与拦截范围：
+
+- **只保护变更，不保护读取**：`write` / `edit` / `apply_patch` / `str_replace_editor` 等工具的 `presentCall` 若返回 `diff` 卡，或 `generic` 卡的 `kind` 是 `edit` / `delete` / `move`，就算变更；`read` / `search` 卡直接忽略。没有可用 presenter 的自定义工具，会按工具名里的变更动词（`write` / `edit` / `delete` / `move` / `patch` / `replace` / `create` / ...）加上参数里的路径字段（`path` / `file_path` / `target` / `source` / `destination` / ...）保守识别。
+- **路径规则**：文件路径精确匹配；目录和非 glob 路径会匹配自身及整个子树；glob 支持 `*`、`**`、`?` 和字符类。`~` / `~/` 展开当前用户 home；相对规则按**会话当前工作目录**解析。已存在的路径会做 `realpath`，通过符号链接改到受保护目录也会命中（受保护路径本身是符号链接时，保护的是它指向的目标）。
+- **shell 命令**：`bash` / `pwsh` / `shell` 等终端卡和带 `command` 参数的 shell 工具会额外扫描命令字符串。它会认 `~/...`、绝对路径、相对路径、`$HOME` / `${HOME}` / `$PWD` / `${PWD}`、常见重定向和 `cd` / `pushd` / `popd` 造成的目录变化，并检查命令里是否出现受保护路径的绝对前缀。这是**保守启发式**：命令里只要出现受保护路径就会问，哪怕它其实是 `cat` 之类的读取；工作目录本身就在受保护目录里时，任何 shell 命令也会问。需要减少打扰时设 `bash: false`。
+- **文件系统 intent 兜底**：除了 `tools/pre-execute`，还会包装 `fs/write-intent` / `fs/edit-intent` / `fs/delete-intent`。没有有用 presenter 的工具、或直接通过 `ctx.fs` intent 写文件的插件，只要调用里带着 Agent / Session（能路由决策），也会在真正落盘前弹卡。已经由 `tools/pre-execute` 弹过卡的同一次调用不会在 intent 层再问一次。
+- **同一次调用只出一张卡**：普通 `protect` 工具挂载与 `fileProtect` 同时命中时，普通挂载优先；它已经问过就不再叠加路径卡。一次调用命中多条路径规则时，卡片使用**最新注册**的那条规则的选项，但受保护路径字段会列出所有命中的路径。
+- **与普通策略的关系**：HITL 同意后仍会继续调用下游的 `tools/pre-execute` 策略、guard 和审批；反过来，下游策略拒绝时工具也不会执行。`fs/*-intent` 监听器会先调用 `next()` 保留部署自己的策略（例如先读后写守卫），再包装 HITL 决策。
+
+**边界**：`fileProtect` 是“动手前多问一句”的守卫，不是安全沙箱。它只能看到自己能拿到的路径：`presentCall` / 参数 / shell 命令字符串 / fs intent。诸如不经过 fs intent、参数里也不含路径、直接做文件 I/O 的第三方插件，或者命令里用变量拼出来、启发式识别不了的路径，都拦不住。跨执行主机（`exec.host` 存在）的调用不参与本机路径匹配。读取不触发这一点也是设计选择，不是遗漏。
 
 ### FieldSpec
 
@@ -448,6 +495,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 
 - **不能改写工具参数**（见 §5），所以【修改】默认走"拒绝并交回修改内容"。
 - **HITL 不是副作用边界**（见 §7.1）：它拦的是"调用开始之前"，回滚不了已经发生的副作用；安全性取决于 matcher 覆盖面与工具自身的设计。
+- **`fileProtect` 也不是沙箱**（见 §4）：它只认 `presentCall`、路径参数、shell 命令启发式和 fs intent 能暴露的路径；不经过这些通道的插件、用变量拼出的命令路径、跨执行主机调用都不在覆盖范围内。它默认只保护变更，不保护读取。
 - **挂载文案不本地化**：`title` / `labels` / 字段标题都是挂载方给的字符串，本插件不翻译，也不接受 `{zh, en}` 映射（见 §6.3）。
 - **不写会话审计事件**：DSH 不允许插件追加新的事件类型，决策痕迹只存在于工具结果（和 `allow-and-inform` 的那条 user 消息）里。
 - **完整面板只有 Web 端有**：IM/QQ/飞书/Lark 适配器通过 DSH 官方的 `user-questions/request` 通道拿到紧凑的纯文本问题
@@ -478,7 +526,8 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 | 装了插件但宿主半没起来 | 看 dsh 的 stderr：行加载失败不会让 dsh 退出，日志里会出现 `dsh-hitl: ...` 或行 id 的报错 |
 | 升级插件版本后行为没变 | 替换已安装包需要**重启 dsh**（插件管理器不会让新版本就地生效） |
 | 改了插件代码但行为没变 | **浏览器半**（`client.js`）会被客户端热重载自动拾取；**宿主半**（`index.js`、`lib/`）受 Node 的 ESM 模块缓存影响，`禁用→启用` 这一行**不会**重新加载代码，必须**重启 dsh** |
-| 想一眼看清宿主状态 | `curl -s http://127.0.0.1:3081/dsh-hitl/status`（仅回环、无需令牌、只读）：返回当前连接的浏览器数、本进程签发过的令牌数、正在挂载的工具、待决策列表（含实时剩余毫秒与是否暂停），以及移动端桥接状态（`enabled`、`service`、`active`、`queued`、`asks`、`lastError`）。它不含令牌、不含任何工具参数 |
+| 文件保护没生效 | 先看 `/status` 里的 `fileProtect`：`enabled` 是否打开、`paths` 是否列出规则、`source` 是 `config` 还是 `api`。再确认触发的是**变更**而不是读取；shell 命令里用变量拼出的路径或直接做文件 I/O、不经过 fs intent 的插件可能看不到；跨执行主机调用不参与本机路径匹配 |
+| 想一眼看清宿主状态 | `curl -s http://127.0.0.1:3081/dsh-hitl/status`（仅回环、无需令牌、只读）：返回当前连接的浏览器数、本进程签发过的令牌数、正在挂载的工具、`fileProtect`（`enabled`、`bash`、`paths`）、待决策列表（含实时剩余毫秒与是否暂停），以及移动端桥接状态（`enabled`、`service`、`active`、`queued`、`asks`、`lastError`）。它不含令牌、不含任何工具参数 |
 
 宿主半的诊断日志统一带 `dsh-hitl:` 前缀（非法挂载、丢连接、通道拒绝等）。
 
@@ -524,21 +573,23 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 
 ```text
 dsh-hitl/
-├── index.js                892   宿主半：服务 + 门禁 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 令牌注入
+├── index.js               1163   宿主半：服务 + 门禁 + 文件保护 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 令牌注入
 ├── client.js              2400   浏览器半：决策面板 + 帧级浮层（自包含 classic script，无 import）
 ├── lib/                          宿主半的纯逻辑：不碰 Cordis、不碰 DOM，可单独跑测试
 │   ├── protocol.js         195   帧与上行校验、上限、错误码（协议规范的唯一出处）
 │   ├── resolve.js          363   matcher 编译（名字/通配/RegExp/谓词）、挂载选项归一化与诊断
 │   ├── fields.js           449   默认提案推导、diff 配对、计算字段解析、决策 → 模型可见文本
+│   ├── files.js            593   受保护路径归一化、变更路径提取、shell 扫描与 glob/符号链接匹配
 │   ├── mobile.js           362   紧凑移动端视图（纯文本或 Markdown）、diff 摘要、配置与答案映射
 │   └── pending.js          217   待决策状态机（可注入时钟）：倒计时、持握、恰好一次的结算
 ├── locale/                       插件列表里的名字与简介（形状必须是 {"meta":{...}}，见 §6.3）
 │   ├── en.json               6
 │   └── zh.json               6
 ├── docs/                         截图源文件，**故意不进 npm 包**：README 改为链接 landing page
-├── tests/                        零依赖 Node 测试，共 196 个用例
+├── tests/                        零依赖 Node 测试，共 224 个用例
 │   ├── client.test.js      904   （75）浏览器半的纯函数 + store / connection / seat
 │   ├── fields.test.js      387   （37）提案推导、计算字段与决策文本
+│   ├── files.test.js       608   （28）文件保护配置、路径匹配、宿主门禁与 fs intent 兜底
 │   ├── mobile.test.js      385   （19）移动端摘要 + Markdown 模式 + 官方 user-questions 桥接
 │   ├── pending.test.js     240   （18）状态机（注入时钟，无真实等待）
 │   ├── resolve.test.js     224   （22）matcher 与选项归一化
@@ -583,7 +634,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # 语法
-npm test                                     # 196 个纯函数/状态机/通道用例，零依赖
+npm test                                     # 224 个纯函数/状态机/通道/文件保护用例，零依赖
 npm run check                                # 上面两步合起来（语法 + 全部用例）
 ```
 

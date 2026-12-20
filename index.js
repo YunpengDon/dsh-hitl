@@ -16,14 +16,19 @@
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { isAbsolute, resolve as resolvePath } from 'node:path'
 
 import {
   DEFAULT_ENDPOINT, ERROR_CODES, GLOBAL_KEY, LIMITS, OUTCOMES, errorBody, frameHoldAck,
   framePing, frameRequest, frameSettled, frameSnapshot, okBody, parseUplink, sseChunk,
 } from './lib/protocol.js'
 import {
-  buildRequest, capReason, describeDecision, hasComputed, isRevision, resolveFields, revisionContext,
+  buildRequest, capReason, defaultFieldSpecs, describeDecision, hasComputed, isRevision, resolveFields,
+  revisionContext,
 } from './lib/fields.js'
+import {
+  extractMutationPaths, matchFileProtect, normalizeFileProtect, normalizePathRule,
+} from './lib/files.js'
 import { buildMobileQuestion, decisionFromAnswer, normalizeMobile } from './lib/mobile.js'
 import { DEFAULT_HOLD_GRACE_MS, createPendingRegistry } from './lib/pending.js'
 import { matchMount, mountApplies, normalizeMount, normalizeProtectList } from './lib/resolve.js'
@@ -83,7 +88,7 @@ function processTokens() {
 /**
  * Register the HITL host half.
  * @param ctx - host Cordis context of this plugin row.
- * @param config - `{ protect, endpoint, holdGraceMs, mobile }` from the row.
+ * @param config - `{ protect, endpoint, holdGraceMs, mobile, fileProtect }` from the row.
  */
 export function apply(ctx, config = {}) {
   const options = config === null || typeof config !== 'object' ? {} : config
@@ -111,6 +116,11 @@ export function apply(ctx, config = {}) {
   const resolvers = new Map()
   const cleanups = new Map()
   const mobile = normalizeMobile(options.mobile, warn)
+  const fileProtect = normalizeFileProtect(options.fileProtect, warn)
+  const fileRules = fileProtect.rules
+  // Tool calls that already passed through a HITL card. The filesystem intent
+  // fallback must not ask a second time for the same call.
+  const gatedExecutions = new WeakSet()
   const mobileQueues = new Map()
   const mobileBridges = new Map()
   const mobileRequests = new Map()
@@ -422,9 +432,79 @@ export function apply(ctx, config = {}) {
     return before - mounts.length
   }
 
+  /**
+   * Protect one path or path pattern for every tool that mutates it.
+   *
+   * Pass the calling plugin's context as `owner` to tie the rule to that
+   * plugin's fiber, exactly like {@link protect}. `options` accepts the same
+   * card options as a mount (title, countdown, reject, modify, whenUnavailable,
+   * ...) plus an optional `label` used in the card's protected-path notice.
+   *
+   * @param path - a file, directory, `~`-relative path, or glob pattern.
+   * @param pathOptions - card and display options.
+   * @param owner - the calling plugin's Cordis context, for lifetime binding.
+   * @returns a disposer removing this exact rule.
+   */
+  function protectPath(path, pathOptions = {}, owner) {
+    if (pathOptions !== undefined && pathOptions !== null
+      && (typeof pathOptions !== 'object' || Array.isArray(pathOptions))) {
+      warn('hitl.protectPath(): options must be an object')
+    }
+    const options = typeof pathOptions === 'object' && pathOptions !== null && !Array.isArray(pathOptions)
+      ? pathOptions
+      : {}
+    const normalized = normalizePathRule({ ...options, path }, 'hitl.protectPath()')
+    for (const warning of normalized.warnings) warn(warning)
+    if (!normalized.ok) throw new TypeError(`dsh-hitl: unusable protected path ${String(path)}`)
+    normalized.rule.source = 'api'
+    fileRules.push(normalized.rule)
+    const release = () => {
+      const index = fileRules.indexOf(normalized.rule)
+      if (index !== -1) fileRules.splice(index, 1)
+    }
+    if (owner !== undefined && owner !== null && typeof owner.effect === 'function') {
+      try {
+        owner.effect(() => release, `dsh-hitl: protected path ${normalized.rule.describe}`)
+      } catch (error) {
+        warn(`the protected path ${normalized.rule.describe} could not be tied to its owner: ${String(error)}`)
+      }
+    }
+    return release
+  }
+
+  /** Remove every protected path rule carrying this exact path text; returns how many. */
+  function unprotectPath(path) {
+    if (typeof path !== 'string') return 0
+    const target = path.trim()
+    if (target === '') return 0
+    const before = fileRules.length
+    for (let index = fileRules.length - 1; index >= 0; index -= 1) {
+      if (fileRules[index].path === target) fileRules.splice(index, 1)
+    }
+    return before - fileRules.length
+  }
+
+  /** Every protected path rule currently registered, oldest first. */
+  function listPaths() {
+    return fileRules.map(rule => ({
+      path: rule.path,
+      ...(rule.label === undefined ? {} : { label: rule.label }),
+      title: rule.options.title,
+      countdown: rule.options.countdown,
+      rejectFeedback: rule.options.reject.feedback,
+      modify: rule.options.modify.mode,
+      whenUnavailable: rule.options.whenUnavailable,
+      enabled: rule.options.enabled,
+      source: rule.source ?? 'config',
+    }))
+  }
+
   const service = {
     protect,
     unprotect,
+    protectPath,
+    unprotectPath,
+    listPaths,
     /** Every mount currently registered, newest last. */
     list: () => mounts.map(mount => ({
       matcher: mount.describe,
@@ -536,15 +616,75 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  async function gate(exec, next) {
-    let mount
+  /** The session working directory relative paths resolve against. */
+  function sessionCwd(exec) {
+    const agent = liveAgentFor(exec)
+    const session = agent?.session
     try {
-      mount = matchMount(mounts, exec)
-    } catch (error) {
-      warn(`a mount matcher failed: ${String(error)}`)
-      return next()
+      const service = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined
+      if (service !== undefined && service !== null && typeof service.get === 'function' && session !== undefined) {
+        const cwd = service.get(session)
+        if (typeof cwd === 'string' && cwd !== '') return cwd
+      }
+    } catch {
+      // Fall through to the session header and the process directory.
     }
-    if (mount === undefined || !mountApplies(mount, exec)) return next()
+    const headerCwd = session?.header?.cwd
+    if (typeof headerCwd === 'string' && headerCwd !== '') return headerCwd
+    if (typeof exec?.host?.cwd === 'string' && exec.host.cwd !== '') return exec.host.cwd
+    return process.cwd()
+  }
+
+  /** Path rules that are active for this call. API-installed rules always run. */
+  function activePathRules(exec) {
+    if (fileRules.length === 0) return []
+    return fileRules.filter(rule => (rule.source === 'api' || fileProtect.enabled)
+      && mountApplies({ options: rule.options }, exec))
+  }
+
+  /** Inline-code rendering that survives a backtick in a path name. */
+  function inlineCode(text) {
+    return `\`${String(text).replaceAll('`', '\\`')}\``
+  }
+
+  /**
+   * Build a synthetic mount for one protected-path hit. The notice field names
+   * every matched target and its rule; the tool's own arguments (or the rule's
+   * explicit field list) follow it, and a rule-level diff is kept as well.
+   */
+  function protectedMount(rule, exec, matches) {
+    const notice = matches.map(match => {
+      const label = match.rule.label === undefined ? '' : `**${match.rule.label}** `
+      const shown = match.raw === match.absolute
+        ? inlineCode(match.absolute)
+        : `${inlineCode(match.raw)} → ${inlineCode(match.absolute)}`
+      return `- ${label}（${inlineCode(match.rule.path)}）：${shown}`
+    }).join('\n')
+    const base = rule.options
+    const specs = [
+      {
+        param: '(protected)',
+        title: '受保护路径',
+        render: 'markdown',
+        editable: false,
+        value: notice,
+      },
+      ...(base.fields === undefined ? defaultFieldSpecs(exec) : base.fields),
+    ]
+    if (base.diff !== undefined) {
+      specs.push({ param: 'diff', title: base.diff.title ?? 'diff', render: 'diff' })
+    }
+    const title = base.title
+      ?? (rule.label === undefined ? '修改受保护文件前确认' : `修改「${rule.label}」前确认`)
+    return {
+      describe: `protected path ${rule.path}`,
+      test: () => true,
+      options: { ...base, title, fields: specs },
+    }
+  }
+
+  /** Put one already-selected mount to a human and map the answer back. */
+  async function gateWithMount(exec, mount) {
     const sessionId = exec.agent === undefined || exec.agent === null ? undefined : exec.agent.id
     if (typeof sessionId !== 'string' || sessionId === '') {
       warn(`tool ${JSON.stringify(exec.name)} is mounted on HITL but its call carries no agent to route a decision through`)
@@ -563,6 +703,9 @@ export function apply(ctx, config = {}) {
         id,
         resolution: await resolutionFor(exec, mount),
       })
+      // Mark only once the panel is about to open: the fs intent fallback must
+      // not add a second card for a call a human is already deciding.
+      gatedExecutions.add(exec)
       const settlement = await waitForDecision(id, request, mount, exec)
       return toPreToolDecision(exec, request, mount, settlement)
     } catch (error) {
@@ -572,7 +715,129 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /** Ask about every protected path one call can mutate, if any. */
+  async function gateForFileProtect(exec) {
+    if (fileRules.length === 0) return undefined
+    try {
+      const cwd = sessionCwd(exec)
+      const extracted = extractMutationPaths(exec, { cwd, bash: fileProtect.bash })
+      if (extracted.remote) return undefined
+      const activeRules = activePathRules(exec)
+      if (activeRules.length === 0) return undefined
+      const matched = matchFileProtect(activeRules, extracted.candidates, {
+        cwd,
+        ...(extracted.command === undefined ? {} : { command: extracted.command }),
+      })
+      if (matched === undefined) return undefined
+      return await gateWithMount(exec, protectedMount(matched.rule, exec, matched.matches))
+    } catch (error) {
+      // This is a guard, not a sandbox. A failure in extraction or matching is
+      // reported and leaves the normal call path unchanged rather than breaking
+      // tools that never touched a protected path.
+      warn(`file protection for tool ${JSON.stringify(exec.name)} could not be evaluated: ${String(error)}`)
+      return undefined
+    }
+  }
+
+  async function gate(exec, next) {
+    let mount
+    try {
+      mount = matchMount(mounts, exec)
+    } catch (error) {
+      warn(`a mount matcher failed: ${String(error)}`)
+      mount = undefined
+    }
+    if (mount !== undefined && mountApplies(mount, exec)) {
+      const decision = await gateWithMount(exec, mount)
+      // An approval is not a bypass: downstream pre-execute policy, guards and
+      // approval still run. A human refusal short-circuits the whole chain.
+      return decision.kind === 'allow' ? next() : decision
+    }
+    const pathDecision = await gateForFileProtect(exec)
+    if (pathDecision === undefined) return next()
+    return pathDecision.kind === 'allow' ? next() : pathDecision
+  }
+
   ctx.on('tools/pre-execute', (exec, next) => gate(exec, next), { prepend: true })
+
+  // ── filesystem-intent fallback ─────────────────────────────────────────────
+  //
+  // A tool with no useful pending presentation (or a plugin that drives
+  // filesystem mutations through the fs intent waterfalls) still exposes the
+  // resolved target before writing. The intent waterfalls are single-slot, so
+  // this listener is prepended and calls next() first to keep the deployment's
+  // own policy (for example the read-before-write guard) in the chain; it only
+  // wraps that decision with a HITL card.
+
+  function asFsExecution(actor, kind, absolute) {
+    if (actor === null || typeof actor !== 'object') return undefined
+    if (actor.agent === undefined || actor.agent === null) return undefined
+    if (typeof actor.name === 'string' && actor.callId !== undefined) return actor
+    return {
+      name: `fs/${kind}`,
+      callId: `fs:${kind}:${randomUUID()}`,
+      arguments: { path: absolute },
+      agent: actor.agent,
+      ...(actor.signal === undefined ? {} : { signal: actor.signal }),
+    }
+  }
+
+  function fsFailure(decision, kind, path) {
+    if (decision.kind === 'deny') {
+      const error = new Error(decision.reason)
+      error.name = decision.info?.name ?? 'HitlDenied'
+      if (decision.info?.code !== undefined) error.code = decision.info.code
+      return error
+    }
+    const error = new Error(`HITL: the decision for the ${kind} of ${JSON.stringify(path)} was withdrawn before the user answered, so it did not run.`)
+    error.name = 'HitlCancelled'
+    error.code = 'HITL_CANCELLED'
+    return error
+  }
+
+  function fileIntentGuard(kind) {
+    return async (target, actor, next) => {
+      const result = typeof next === 'function' ? await next() : undefined
+      if (fileRules.length === 0 || shuttingDown) return result
+      if (actor === null || actor === undefined || typeof actor !== 'object') return result
+      if (actor.host !== undefined) return result
+      if (gatedExecutions.has(actor)) return result
+      const cwd = sessionCwd(actor)
+      const displayPath = typeof target?.displayPath === 'string' && target.displayPath !== ''
+        ? target.displayPath
+        : undefined
+      let absolute
+      try {
+        const service = typeof ctx.get === 'function' ? ctx.get('fs') : undefined
+        if (service !== undefined && service !== null && typeof service.processPath === 'function') {
+          absolute = service.processPath(target)
+        }
+      } catch {
+        // Fall back to the display path below.
+      }
+      if (typeof absolute !== 'string' || absolute === '') absolute = displayPath
+      if (typeof absolute !== 'string' || absolute === '') return result
+      if (!isAbsolute(absolute)) absolute = resolvePath(cwd, absolute)
+      const activeRules = activePathRules(actor)
+      if (activeRules.length === 0) return result
+      const matched = matchFileProtect(activeRules, [{ raw: displayPath ?? absolute, absolute }], { cwd })
+      if (matched === undefined) return result
+      const execution = asFsExecution(actor, kind, absolute)
+      if (execution === undefined) {
+        // Without an Agent/Session there is no channel to route a decision to.
+        // The path guard reports only resolvable calls; it is not a sandbox.
+        return result
+      }
+      gatedExecutions.add(actor)
+      const decision = await gateWithMount(execution, protectedMount(matched.rule, execution, matched.matches))
+      if (decision.kind === 'allow') return result
+      throw fsFailure(decision, kind, displayPath ?? absolute)
+    }
+  }
+
+  ctx.on('fs/write-intent', fileIntentGuard('write'), { prepend: true })
+  ctx.on('fs/edit-intent', fileIntentGuard('edit'), { prepend: true })
+  ctx.on('fs/delete-intent', fileIntentGuard('delete'), { prepend: true })
 
   // ── approved-with-edits context ────────────────────────────────────────────
 
@@ -790,6 +1055,11 @@ export function apply(ctx, config = {}) {
           remainingMs: registry.remaining(request.id),
           held: registry.held(request.id),
         })),
+        fileProtect: {
+          enabled: fileProtect.enabled,
+          bash: fileProtect.bash,
+          paths: service.listPaths(),
+        },
         mobile: {
           enabled: mobile.enabled,
           service: userQuestionsService !== undefined,
@@ -884,6 +1154,7 @@ export function apply(ctx, config = {}) {
       }
     }
     mounts.length = 0
+    fileRules.length = 0
     // `revisions` is a WeakMap: shutdown has nothing to clear, and a call that
     // never came back takes its own entry with it.
     resolvers.clear()

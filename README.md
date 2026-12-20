@@ -20,6 +20,7 @@ English | [中文](README.zh.md)
 - **Rejection with feedback**: 【Reject】 can carry a **feedback box**, and what you write there reaches the agent together with the rejection — it knows "don't do it" *and* "why not";
 - **Configurable countdown**: a **countdown** plus three endings (**approve automatically / reject automatically / report the timeout to the agent**).
 - **Mobile / IM ready**: every pending request is also offered as a compact plain-text question through DSH's official `user-questions/request` seam, so QQ, Lark/Feishu and other adapters that answer official user questions deliver it to the Session's bound chat with inline buttons — no platform-specific code in this plugin.
+- **Protect files by path**: `fileProtect.paths` or `ctx.hitl.protectPath()` protects files, directories and globs. Tool calls that mutate those paths (`write` / `edit` / `apply_patch` / `str_replace_editor` / shell commands / custom tools) reuse the same decision card. Reads are not protected by default; shell scanning is a conservative heuristic (see §4).
 
 
 ## Compatibility
@@ -87,6 +88,15 @@ Once installed:
       expandedMaxChars: 4000             # budget after 【Show full text】
       expandedMaxLines: 200
       labels: { approve: Approve, reject: Reject, full: Show full text }
+    fileProtect:                         # optional: protect files/directories/globs (mutations only)
+      enabled: true
+      bash: true                         # false = do not scan shell commands
+      paths:
+        - path: ~/notes/**               # file, directory, or glob; a directory covers its whole subtree
+          label: My notes                # name shown in the card's protected-path notice
+          title: Confirm before editing notes
+          countdown: { seconds: 120, action: reject }
+          reject: { feedback: true }
 ```
 
 > A patch that overrides a row replaces its **whole config**: restate every key you still want.
@@ -121,6 +131,9 @@ export function apply(ctx) {
 |---|---|
 | `protect(matcher, options?, owner?)` | Mount one tool; returns a disposer. Pass the caller's own ctx as `owner` to file this mount's unbinding under that plugin's lifetime: the mount is removed automatically when the caller is unloaded, disabled, or reloaded. Omit it and the mount outlives its caller |
 | `unprotect(matcher)` | Remove the mounts a matcher describes; returns how many were removed |
+| `protectPath(path, options?, owner?)` | Protect one file, directory, or glob; `options` accepts the mount options plus `label`. Returns a disposer; `owner` has the same lifetime meaning as in `protect()` |
+| `unprotectPath(path)` | Remove protected-path rules carrying this exact path text; returns how many were removed |
+| `listPaths()` | Every current protected-path rule (diagnostics) |
 | `list()` | Every current mount (diagnostics) |
 | `pending()` | Every request currently waiting for a human (diagnostics) |
 
@@ -163,6 +176,40 @@ Without `fields`, the proposal is **every parameter of this call**:
 | `enabled` | boolean \| `(exec) => boolean` | `true` | Turn a mount off temporarily / make it conditional |
 | `maxFieldChars` | number | `20000` | Per-field render cap; longer values are truncated with a note |
 | `resolveTimeoutMs` | number | `5000` | Bound on resolving one **computed** field; a timeout or a throw fails that field alone, never the call |
+
+### File protection (`fileProtect`)
+
+`protect` gates **tool names**; `fileProtect` gates **paths**. Both share the same pending panel, countdown, reject feedback, modify semantics, mobile bridge and fail-closed policy: whenever a call would mutate a file under a protected path, a decision card appears.
+
+```yaml
+- id: hitl
+  config:
+    fileProtect:
+      enabled: true                    # omitted: on whenever a fileProtect object is present
+      bash: true                       # false = skip shell command scanning
+      paths:
+        - path: /home/me/notes         # a directory protects its whole subtree
+          label: My notes
+          title: Confirm before editing notes
+          countdown: { seconds: 120, action: reject }
+          reject: { feedback: true }
+        - path: ~/secrets/*.env        # ~ / ~/, paths relative to the Session cwd, and globs work
+          whenUnavailable: wait
+          countdown: { seconds: 300, action: reject }
+```
+
+Each `paths` entry is either a path string or an object: `path` is required, `label` names the protection in the card's notice, and every other key (`title` / `layout` / `labels` / `buttons` / `fields` / `diff` / `countdown` / `reject` / `modify` / `whenUnavailable` / `enabled` / `maxFieldChars` / `resolveTimeoutMs`) means exactly what it means in §4. The default title is `Confirm before modifying a protected file`; with a `label` it is `Confirm before editing「<label>」`. The card starts with one read-only **protected paths** notice naming every matched rule and path; the remaining fields are the tool's arguments (or the rule's explicit `fields` / `diff`).
+
+What is matched and gated:
+
+- **Mutations only, not reads**: a `presentCall` result counts as a mutation when its `card` is `diff`, or its `generic` `kind` is `edit` / `delete` / `move`; `read` and `search` cards are ignored. For a custom tool with no usable presenter, the fallback is a mutation verb in the tool name (`write` / `edit` / `delete` / `move` / `patch` / `replace` / `create` / ...) plus path-like arguments (`path` / `file_path` / `target` / `source` / `destination` / ...).
+- **Path rules**: a file path matches exactly; a directory or non-glob path matches itself and its whole subtree; globs support `*`, `**`, `?` and character classes. `~` / `~/` expand the current user's home; relative rules resolve against the **Session's current working directory**. Existing paths are canonicalized with `realpath`, so a write through a symlink into a protected tree still matches (and a protected path that is itself a symlink protects its target).
+- **Shell commands**: terminal cards and shell tools with a `command` argument also scan the command string. The scan understands `~/...`, absolute and relative paths, `$HOME` / `${HOME}` / `$PWD` / `${PWD}`, common redirections, and `cd` / `pushd` / `popd`; it also checks whether the command contains a protected path's absolute prefix. This is deliberately **conservative**: mentioning a protected path is enough to ask, even for a read like `cat`, and any shell command whose working directory is inside a protected tree asks too. Set `bash: false` when that is too noisy.
+- **Filesystem-intent fallback**: besides `tools/pre-execute`, the plugin wraps `fs/write-intent` / `fs/edit-intent` / `fs/delete-intent`. A tool with no useful presenter — or a plugin writing through `ctx.fs` intents — still gets a card before the mutation when its call carries an Agent/Session to route the decision to. A call already gated at `tools/pre-execute` is not asked a second time in the intent layer.
+- **One card per call**: when a normal `protect` tool mount and `fileProtect` both apply, the normal mount wins; the path card is not stacked on top. When one call hits several path rules, the card uses the **most recently registered** rule's options, while the protected-paths notice lists every matched path.
+- **Relationship to other policy**: after HITL approval the downstream `tools/pre-execute` policies, guards and approval still run; if a later policy refuses, the tool does not execute. The `fs/*-intent` listeners call `next()` first so the deployment's own policy (such as the read-before-write guard) stays in the chain, then wrap its result with the HITL decision.
+
+**Boundary**: `fileProtect` is a "ask before acting" guard, not a sandbox. It sees only what `presentCall`, arguments, shell command strings, and fs intents expose. A third-party plugin that performs file I/O directly without those channels, a command that assembles the path from variables in a way the heuristic cannot resolve, or a call on another execution host (`exec.host` is set) is outside this local path match. Not gating reads is a deliberate choice, not an omission.
 
 ### FieldSpec
 
@@ -368,6 +415,7 @@ When DSH's official `userQuestions` service is present, every pending request is
 
 - **Tool arguments cannot be rewritten** (see §5), so 【Modify】 defaults to "refuse and hand the edit back".
 - **HITL is not a side-effect boundary** (see §7.1): it stops a call from starting and cannot roll back a side effect that already happened; how much it protects you depends on the matcher and on the tool's own design.
+- **`fileProtect` is not a sandbox either** (see §4): it only knows paths exposed by `presentCall`, path arguments, the shell-command heuristic and fs intents; plugins that bypass those channels, commands that assemble paths from variables, and calls on another execution host are out of scope. It protects mutations, not reads, by default.
 - **Mount copy is not localized**: `title` / `labels` / field titles are strings the mounting plugin supplies; this plugin does not translate them and does not accept a `{zh, en}` map (see §6.3).
 - **No session audit event**: DSH does not let a plugin append new event types, so the decision trail lives only in the tool result (and, under `allow-and-inform`, in one user message).
 - **The rich panel is Web-only**: IM/QQ/Lark adapters receive a compact plain-text question through DSH's official `user-questions/request` seam (approve, reject, full text and free-text rejection reasons); modifying fields and side-by-side markdown editing still need the Web panel. Subagent-origin requests are not pushed to mobile because the official question service refuses subagent callers.
@@ -394,7 +442,8 @@ When DSH's official `userQuestions` service is present, every pending request is
 | The plugin is installed but the host half never starts | Check dsh's stderr: a row that fails to load does not exit dsh, and the log carries `dsh-hitl: ...` or the row id |
 | Behaviour does not change after upgrading the plugin | Replacing an installed package needs **a dsh restart** (the plugin manager does not swap a new version in place) |
 | Behaviour does not change after editing plugin code | The **browser half** (`client.js`) is picked up by client hot-reload; the **host half** (`index.js`, `lib/`) sits behind Node's ESM module cache, so `disable → enable` on that row does **not** reload the code — **restart dsh** |
-| See the host state at a glance | `curl -s http://127.0.0.1:3081/dsh-hitl/status` (loopback only, no token, read-only): connected browsers, tokens issued by this process, mounted tools, the pending list with live remaining milliseconds and hold state, and the mobile bridge state (`enabled`, `service`, `active`, `queued`, `asks`, `lastError`). It carries no token and no tool arguments |
+| File protection does not fire | Check `fileProtect` in `/status`: is `enabled` on, do `paths` list the rule, and is `source` `config` or `api`? Then confirm the call is a mutation rather than a read; a shell command that assembles paths from variables, a plugin doing direct file I/O without fs intents, or a call on another execution host can be outside the local path match |
+| See the host state at a glance | `curl -s http://127.0.0.1:3081/dsh-hitl/status` (loopback only, no token, read-only): connected browsers, tokens issued by this process, mounted tools, `fileProtect` (`enabled`, `bash`, `paths`), the pending list with live remaining milliseconds and hold state, and the mobile bridge state (`enabled`, `service`, `active`, `queued`, `asks`, `lastError`). It carries no token and no tool arguments |
 
 Host-half diagnostics all carry the `dsh-hitl:` prefix (invalid mounts, dropped connections, refused channel requests).
 
@@ -440,21 +489,23 @@ Reply: `{ ok: true, accepted: true, held?, expiresAt? }` or
 
 ```text
 dsh-hitl/
-├── index.js                892   host half: service + gate + countdown/hold + mobile question bridge + SSE & decision routes + token injection
+├── index.js               1163   host half: service + gate + file protection + countdown/hold + mobile question bridge + SSE & decision routes + token injection
 ├── client.js              2400   browser half: decision panel + frame-level notice (self-contained classic script, no imports)
 ├── lib/                          the host half's pure logic: no Cordis, no DOM, testable on its own
 │   ├── protocol.js         195   frame and uplink validation, limits, error codes (the single source of the protocol)
 │   ├── resolve.js          363   matcher compilation (name/glob/RegExp/predicate), option normalization and diagnostics
 │   ├── fields.js           449   default proposal derivation, diff pairing, computed-field resolution, decision → model-visible text
+│   ├── files.js            593   protected-path normalization, mutation path extraction, shell scanning, glob/symlink matching
 │   ├── mobile.js           362   compact mobile view (plain or Markdown), diff digest, config, and answer mapping
 │   └── pending.js          217   the pending-decision state machine (injectable clock): countdown, hold, settle-once
 ├── locale/                       the plugin list's name and description (shape must be {"meta":{...}}, see §6.3)
 │   ├── en.json               6
 │   └── zh.json               6
 ├── docs/                         screenshot sources, deliberately NOT shipped: the README links the landing page instead
-├── tests/                        zero-dependency Node tests, 196 cases in total
+├── tests/                        zero-dependency Node tests, 224 cases in total
 │   ├── client.test.js      904   (75) the browser half's pure helpers + store / connection / seat
 │   ├── fields.test.js      387   (37) proposal derivation, computed fields and decision text
+│   ├── files.test.js       608   (28) file-protection config, path matching, host gate and fs-intent fallback
 │   ├── mobile.test.js      385   (19) mobile summary + Markdown mode + the official user-questions bridge
 │   ├── pending.test.js     240   (18) the state machine (injected clock, no real waiting)
 │   ├── resolve.test.js     224   (22) matchers and option normalization
@@ -493,7 +544,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # syntax
-npm test                                     # 196 zero-dependency cases: pure functions, state machines, the channel
+npm test                                     # 224 zero-dependency cases: pure functions, state machines, the channel, file protection
 npm run check                                # both of the above (syntax + the whole suite)
 ```
 
