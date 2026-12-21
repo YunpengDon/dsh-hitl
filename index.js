@@ -23,11 +23,10 @@ import {
   framePing, frameRequest, frameSettled, frameSnapshot, okBody, parseUplink, sseChunk,
 } from './lib/protocol.js'
 import {
-  buildRequest, capReason, defaultFieldSpecs, describeDecision, hasComputed, isRevision, resolveFields,
-  revisionContext,
+  buildRequest, capReason, describeDecision, hasComputed, isRevision, resolveFields, revisionContext,
 } from './lib/fields.js'
 import {
-  extractMutationPaths, matchFileProtect, normalizeFileProtect, normalizePathRule,
+  extractMutationPaths, matchFileProtect, normalizeFileProtect, normalizePathRule, protectedFieldSpecs,
 } from './lib/files.js'
 import { buildMobileQuestion, decisionFromAnswer, normalizeMobile } from './lib/mobile.js'
 import { DEFAULT_HOLD_GRACE_MS, createPendingRegistry } from './lib/pending.js'
@@ -661,6 +660,14 @@ export function apply(ctx, config = {}) {
       return `- ${label}（${inlineCode(match.rule.path)}）：${shown}`
     }).join('\n')
     const base = rule.options
+    const paired = new Set()
+    if (base.fields === undefined && base.diff !== undefined) {
+      if (typeof base.diff.before === 'string') paired.add(base.diff.before)
+      if (typeof base.diff.after === 'string') paired.add(base.diff.after)
+    }
+    const argSpecs = base.fields === undefined
+      ? protectedFieldSpecs(exec, matches, { autoDiff: base.diff === undefined })
+      : base.fields
     const specs = [
       {
         param: '(protected)',
@@ -669,7 +676,7 @@ export function apply(ctx, config = {}) {
         editable: false,
         value: notice,
       },
-      ...(base.fields === undefined ? defaultFieldSpecs(exec) : base.fields),
+      ...argSpecs.filter(spec => !paired.has(spec.param)),
     ]
     if (base.diff !== undefined) {
       specs.push({ param: 'diff', title: base.diff.title ?? 'diff', render: 'diff' })
