@@ -154,6 +154,28 @@
 
 ---
 
+## 9. 文件保护（`fileProtect`）验收
+
+> 环境：本地 `main`（文件保护提交 `448a4bb`），profile `web`，DSH 宿主重启后刷新 Web 页面。
+> 受保护路径：`/home/yunpeng/.dsh-qqbot/workspace/redvelvet_finale`
+
+- [x] **9.1 宿主加载新代码**
+  `/dsh-hitl/status` 返回 `fileProtect`，包含 `enabled: true`、`bash: true`，以及 `source: config` 的 `redvelvet_finale` 规则；宿主重启时间晚于本地提交时间。
+- [x] **9.2 只读不触发**
+  用 `read` 读取 `redvelvet_finale/render_preview.py` 成功；`mobile.asks` 未增加，`pending` 为空。
+- [x] **9.3 受保护写入触发 HITL 面板并同意**
+  用 `write` 创建 `redvelvet_finale/file-protect-test.tmp`；Web 端出现 HITL 自定义面板，点击同意后文件创建成功，内容正确。`mobile.last` 为 `phase: aborted / ASK_ABORTED`，证明是 Web 的 HITL 面板先回答，而不是 DSH 自带的官方问题卡片。
+- [x] **9.4 shell 命令启发式命中与拒绝**
+  一条包含受保护路径的 `bash` 命令（`ps`/`ls`）被保守扫描命中并弹卡；拒绝后命令没有执行。第一次验收时因 Web 页面是重启前的旧页面，看到的是 DSH 自带 user-questions 选项卡；刷新后恢复 HITL 面板（见 9.6）。
+- [x] **9.5 受保护删除命令与清理**
+  用 `bash` 执行 `rm -f .../file-protect-test.tmp` 再次触发 HITL 卡片；同意后命令执行，临时文件已删除，`read` 确认 `not found`，`pending` 为空。
+- [x] **9.6 重启后的旧页面回退**
+  重启 DSH 后如果不刷新正在看的 Web 页面，会先看到 DSH 自带的 user-questions 选项卡；刷新同一页面后 HITL 自定义面板恢复，点击同意/拒绝走 HITL。验收时应先刷新实际操作的标签页。
+- [x] **9.7 清理与状态**
+  临时文件已删除；`/status` 的 `fileProtect.paths` 保留配置规则，`pending` 为空；`mobile.asks` 最终为 4，最后一次 `phase` 为 `aborted / ASK_ABORTED`（HITL 面板先答）。
+
+---
+
 ## 自动检查记录
 
 命令：`cd dsh-hitl && npm run check`
@@ -167,3 +189,12 @@
 
 本地解析检查：`import.meta.resolve('dsh-hitl')` →
 `file:///home/yunpeng/.dsh-qqbot/workspace/dsh-hitl/index.js`
+
+文件保护功能追加后的自动检查：
+
+```
+ℹ tests 224
+ℹ suites 54
+ℹ pass 224
+ℹ fail 0
+```
