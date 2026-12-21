@@ -216,13 +216,13 @@ export function apply(ctx) {
 
 `paths` 的每一项可以是路径字符串，也可以是对象：对象里的 `path` 必填，`label` 用于卡片里的受保护路径提示，其余键（`title` / `layout` / `labels` / `buttons` / `fields` / `diff` / `countdown` / `reject` / `modify` / `whenUnavailable` / `enabled` / `maxFieldChars` / `resolveTimeoutMs`）与 §4 的挂载选项完全一致。默认标题是 `修改受保护文件前确认`；有 `label` 时是 `修改「<label>」前确认`。卡片最前面会多一个只读的**受保护路径**字段，列出本次命中的路径和规则。
 
-默认字段只把**真正要写入的内容**留作可编辑，避免把说明文字和参数都铺成可修改项：
+默认卡片是一张**只读确认卡**：所有字段都只读，只提供同意 / 拒绝（及拒绝反馈）。文件修改通常是大段改动，在卡片里改一个字段作用有限；需要修改时直接拒绝，再和 Agent 继续对话更自然。
 
-- **shell（`bash` / `pwsh` 等）**：只有 `command` 可编辑；`description` 是说明文字，默认隐去；`workdir`、`run_in_background` 等元数据只读。
-- **已知文件工具（`write` / `edit` / `apply_patch` / `str_replace_editor`）**：路径字段如果已经出现在受保护路径提示中会隐去，未命中的路径只读；只有 `content` / `new_string` / `new_str` / `file_text` / patch `input` 这类真正要写入的内容可编辑。`edit` / `str_replace_editor` 的字面修改会额外显示一条只读的**变更预览**（old → new），旧值字段不再重复。
-- **未知工具**：默认全部只读，只提供同意 / 拒绝（及拒绝反馈）；确实需要让用户在卡片上改内容时，在路径规则里显式配置 `fields`，显式 `fields` 会覆盖上述默认，也仍然保留受保护路径提示。
+- **shell（`bash` / `pwsh` 等）**：只读显示 `command`；`description` 是说明文字，默认隐去；`workdir`、`run_in_background` 等元数据只读。
+- **已知文件工具（`write` / `edit` / `apply_patch` / `str_replace_editor`）**：路径字段如果已经出现在受保护路径提示中会隐去，未命中的路径只读；`edit` / `str_replace_editor` 的字面修改显示一条只读的**变更预览**（old → new），不再单独显示旧文本和新文本字段，避免重复；`write` 的 `content`、`apply_patch` 的 patch 文本等只读预览。
+- **未知工具**：默认全部只读。
 
-> 即使字段可编辑，默认的 `modify.mode: revise-request` 下点【修改】也不会执行工具，而是把修订交回 Agent 重新发起调用（见 §5）。
+确实需要让用户在卡片上直接改内容时，在路径规则里显式配置 `fields`；显式 `fields` 会覆盖上述默认，也仍然保留受保护路径提示。即使显式字段可编辑，默认的 `modify.mode: revise-request` 下点【修改】也不会执行工具，而是把修订交回 Agent 重新发起调用（见 §5）。
 
 匹配与拦截范围：
 
@@ -587,7 +587,7 @@ dsh-hitl/
 │   ├── protocol.js         195   帧与上行校验、上限、错误码（协议规范的唯一出处）
 │   ├── resolve.js          363   matcher 编译（名字/通配/RegExp/谓词）、挂载选项归一化与诊断
 │   ├── fields.js           449   默认提案推导、diff 配对、计算字段解析、决策 → 模型可见文本
-│   ├── files.js            669   受保护路径归一化、变更路径提取、shell 扫描、glob/符号链接匹配与受保护卡片字段策略
+│   ├── files.js            651   受保护路径归一化、变更路径提取、shell 扫描、glob/符号链接匹配与受保护卡片字段策略
 │   ├── mobile.js           362   紧凑移动端视图（纯文本或 Markdown）、diff 摘要、配置与答案映射
 │   └── pending.js          217   待决策状态机（可注入时钟）：倒计时、持握、恰好一次的结算
 ├── locale/                       插件列表里的名字与简介（形状必须是 {"meta":{...}}，见 §6.3）
@@ -597,7 +597,7 @@ dsh-hitl/
 ├── tests/                        零依赖 Node 测试，共 230 个用例
 │   ├── client.test.js      904   （75）浏览器半的纯函数 + store / connection / seat
 │   ├── fields.test.js      387   （37）提案推导、计算字段与决策文本
-│   ├── files.test.js       740   （34）文件保护配置、路径匹配、受保护卡片字段、宿主门禁与 fs intent 兜底
+│   ├── files.test.js       741   （34）文件保护配置、路径匹配、受保护卡片字段、宿主门禁与 fs intent 兜底
 │   ├── mobile.test.js      385   （19）移动端摘要 + Markdown 模式 + 官方 user-questions 桥接
 │   ├── pending.test.js     240   （18）状态机（注入时钟，无真实等待）
 │   ├── resolve.test.js     224   （22）matcher 与选项归一化

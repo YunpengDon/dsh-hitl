@@ -325,7 +325,7 @@ describe('files: mutation extraction', () => {
 })
 
 describe('files: protected-card fields', () => {
-  it('keeps only the command editable on a protected shell card', () => {
+  it('shows command read-only and hides description on a protected shell card', () => {
     const shell = {
       name: 'bash',
       arguments: {
@@ -338,23 +338,23 @@ describe('files: protected-card fields', () => {
     const specs = protectedFieldSpecs(shell, [{ raw: '/p/a.md', absolute: '/p/a.md' }])
     assert.equal(specs.some(spec => spec.param === 'description'), false)
     const byParam = new Map(specs.map(spec => [spec.param, spec]))
-    assert.equal(byParam.get('command').editable, true)
+    assert.equal(byParam.get('command').editable, false)
     assert.equal(byParam.get('workdir').editable, false)
     assert.equal(byParam.get('run_in_background').editable, false)
   })
 
-  it('limits a protected write card to its content and hides the matched path', () => {
+  it('shows write content read-only and hides the matched path', () => {
     const write = { name: 'write', arguments: { file_path: '/p/a.md', content: 'hello' } }
     const specs = protectedFieldSpecs(write, [{ raw: '/p/a.md', absolute: '/p/a.md' }])
     assert.deepEqual(specs.map(spec => spec.param), ['content'])
-    assert.equal(specs[0].editable, true)
+    assert.equal(specs[0].editable, false)
 
     const other = protectedFieldSpecs(write, [{ raw: '/p/b.md', absolute: '/p/b.md' }])
     assert.equal(other.some(spec => spec.param === 'file_path' && spec.editable === false), true)
-    assert.equal(other.some(spec => spec.param === 'content' && spec.editable === true), true)
+    assert.equal(other.some(spec => spec.param === 'content' && spec.editable === false), true)
   })
 
-  it('shows a read-only edit diff and leaves only the new text editable', () => {
+  it('shows only a read-only edit diff without duplicate old and new text fields', () => {
     const edit = {
       name: 'edit',
       arguments: { file_path: '/p/a.md', old_string: 'old', new_string: 'new' },
@@ -365,29 +365,30 @@ describe('files: protected-card fields', () => {
     assert.equal(diff.editable, false)
     assert.deepEqual(diff.diff, { before: 'old_string', after: 'new_string', path: 'file_path' })
     assert.equal(specs.some(spec => spec.param === 'old_string'), false)
-    assert.equal(specs.some(spec => spec.param === 'new_string' && spec.editable === true), true)
+    assert.equal(specs.some(spec => spec.param === 'new_string'), false)
     assert.equal(specs.some(spec => spec.param === 'file_path'), false)
+    assert.deepEqual(specs.map(spec => spec.param), ['diff'])
   })
 
-  it('covers str_replace_editor create, replace, and insert payloads', () => {
+  it('keeps str_replace_editor create, replace, and insert fields read-only', () => {
     const matches = [{ raw: '/p/a.md', absolute: '/p/a.md' }]
     const create = protectedFieldSpecs({
       name: 'str_replace_editor',
       arguments: { command: 'create', path: '/p/a.md', file_text: 'x' },
     }, matches)
-    assert.equal(create.some(spec => spec.param === 'file_text' && spec.editable === true), true)
+    assert.equal(create.some(spec => spec.param === 'file_text' && spec.editable === false), true)
     const replace = protectedFieldSpecs({
       name: 'str_replace_editor',
       arguments: { command: 'str_replace', path: '/p/a.md', old_str: 'old', new_str: 'new' },
     }, matches)
     assert.equal(replace.some(spec => spec.param === 'diff' && spec.render === 'diff'), true)
-    assert.equal(replace.some(spec => spec.param === 'new_str' && spec.editable === true), true)
+    assert.equal(replace.some(spec => spec.param === 'new_str'), false)
     const insert = protectedFieldSpecs({
       name: 'str_replace_editor',
       arguments: { command: 'insert', path: '/p/a.md', new_str: 'new' },
     }, matches)
     assert.equal(insert.some(spec => spec.param === 'diff'), false)
-    assert.equal(insert.some(spec => spec.param === 'new_str' && spec.editable === true), true)
+    assert.equal(insert.some(spec => spec.param === 'new_str' && spec.editable === false), true)
   })
 
   it('keeps an unknown mutation tool read-only', () => {

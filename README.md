@@ -200,13 +200,13 @@ Without `fields`, the proposal is **every parameter of this call**:
 
 Each `paths` entry is either a path string or an object: `path` is required, `label` names the protection in the card's notice, and every other key (`title` / `layout` / `labels` / `buttons` / `fields` / `diff` / `countdown` / `reject` / `modify` / `whenUnavailable` / `enabled` / `maxFieldChars` / `resolveTimeoutMs`) means exactly what it means in §4. The default title is `Confirm before modifying a protected file`; with a `label` it is `Confirm before editing「<label>」`. The card starts with one read-only **protected paths** notice naming every matched rule and path.
 
-By default only the **payload that is actually written** stays editable, so the card does not turn every argument and metadata string into a modifiable field:
+By default the card is a **read-only confirmation card**: every field is read-only and it offers approve / reject (plus reject feedback). File changes are usually large edits, so editing one field inside the card is of limited value; rejecting and continuing the conversation with the Agent is the more natural way to revise.
 
-- **shell (`bash` / `pwsh` / ...)**: only `command` is editable; `description` is explanatory metadata and is hidden by default; `workdir`, `run_in_background` and other metadata are read-only.
-- **Known file tools (`write` / `edit` / `apply_patch` / `str_replace_editor`)**: a path field already named in the protected-paths notice is hidden, and an unmatched path stays read-only; only `content` / `new_string` / `new_str` / `file_text` / patch `input` — the content really being written — is editable. A literal edit (`edit` / `str_replace_editor`) also gets a read-only **change preview** diff (old → new) instead of a separate old-value field.
-- **Unknown tools**: every argument is read-only by default, leaving approve / reject (and reject feedback). If a path rule really wants an argument editable, it can supply an explicit `fields` list; an explicit `fields` list overrides the defaults above while the protected-paths notice is still shown.
+- **shell (`bash` / `pwsh` / ...)**: `command` is shown read-only; `description` is explanatory metadata and is hidden by default; `workdir`, `run_in_background` and other metadata are read-only.
+- **Known file tools (`write` / `edit` / `apply_patch` / `str_replace_editor`)**: a path field already named in the protected-paths notice is hidden, and an unmatched path stays read-only; a literal edit (`edit` / `str_replace_editor`) shows only a read-only **change preview** diff (old → new), without separate old/new text fields; `write`'s `content` and `apply_patch`'s patch text are read-only previews.
+- **Unknown tools**: every argument is read-only by default.
 
-> Even when a field is editable, the default `modify.mode: revise-request` does not run the tool on 【Modify】: it hands the revision back to the Agent to re-issue the call (see §5).
+If a path rule really wants fields editable in the card, it can supply an explicit `fields` list; an explicit `fields` list overrides the defaults above while the protected-paths notice is still shown. Even then, the default `modify.mode: revise-request` does not run the tool on 【Modify】: it hands the revision back to the Agent to re-issue the call (see §5).
 
 What is matched and gated:
 
@@ -503,7 +503,7 @@ dsh-hitl/
 │   ├── protocol.js         195   frame and uplink validation, limits, error codes (the single source of the protocol)
 │   ├── resolve.js          363   matcher compilation (name/glob/RegExp/predicate), option normalization and diagnostics
 │   ├── fields.js           449   default proposal derivation, diff pairing, computed-field resolution, decision → model-visible text
-│   ├── files.js            669   protected-path normalization, mutation path extraction, shell scanning, glob/symlink matching, protected-card field policy
+│   ├── files.js            651   protected-path normalization, mutation path extraction, shell scanning, glob/symlink matching, protected-card field policy
 │   ├── mobile.js           362   compact mobile view (plain or Markdown), diff digest, config, and answer mapping
 │   └── pending.js          217   the pending-decision state machine (injectable clock): countdown, hold, settle-once
 ├── locale/                       the plugin list's name and description (shape must be {"meta":{...}}, see §6.3)
@@ -513,7 +513,7 @@ dsh-hitl/
 ├── tests/                        zero-dependency Node tests, 230 cases in total
 │   ├── client.test.js      904   (75) the browser half's pure helpers + store / connection / seat
 │   ├── fields.test.js      387   (37) proposal derivation, computed fields and decision text
-│   ├── files.test.js       740   (34) file-protection config, path matching, protected-card fields, host gate and fs-intent fallback
+│   ├── files.test.js       741   (34) file-protection config, path matching, protected-card fields, host gate and fs-intent fallback
 │   ├── mobile.test.js      385   (19) mobile summary + Markdown mode + the official user-questions bridge
 │   ├── pending.test.js     240   (18) the state machine (injected clock, no real waiting)
 │   ├── resolve.test.js     224   (22) matchers and option normalization
