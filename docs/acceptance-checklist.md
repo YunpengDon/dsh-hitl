@@ -156,7 +156,7 @@
 
 ## 9. 文件保护（`fileProtect`）验收
 
-> 环境：本地 `main`（文件保护提交 `448a4bb`，卡片字段精简 `2f5cf98`），profile `web`，DSH 宿主重启后刷新 Web 页面。
+> 环境：本地 `main`（文件保护提交 `448a4bb`，卡片字段精简 `2f5cf98`，统一只读 `77551ec`），profile `web`，DSH 宿主重启后刷新 Web 页面。
 > 受保护路径：`/home/yunpeng/.dsh-qqbot/workspace/redvelvet_finale`
 
 - [x] **9.1 宿主加载新代码**
@@ -173,8 +173,10 @@
   重启 DSH 后如果不刷新正在看的 Web 页面，会先看到 DSH 自带的 user-questions 选项卡；刷新同一页面后 HITL 自定义面板恢复，点击同意/拒绝走 HITL。验收时应先刷新实际操作的标签页。
 - [x] **9.7 清理与状态**
   临时文件已删除；`/status` 的 `fileProtect.paths` 保留配置规则，`pending` 为空；`mobile.asks` 最终为 4，最后一次 `phase` 为 `aborted / ASK_ABORTED`（HITL 面板先答）。
-- [x] **9.8 受保护卡片字段精简**
-  重启加载 `2f5cf98` 后，用 `bash` 执行带受保护路径的 `wc -c` 命令触发卡片；Web HITL 面板显示受保护路径，只有 `command` 可编辑，`description` 已隐藏，`workdir` 等元数据只读；你确认界面符合预期。同意后命令执行成功，`mobile.asks` 为 1、`last.phase` 为 `aborted / ASK_ABORTED`。
+- [x] **9.8 受保护卡片字段精简（中间版本）**
+  重启加载 `2f5cf98` 后，用 `bash` 执行带受保护路径的 `wc -c` 命令触发卡片；Web HITL 面板显示受保护路径，只有 `command` 可编辑，`description` 已隐藏，`workdir` 等元数据只读；你确认界面符合预期。同意后命令执行成功，`mobile.asks` 为 1、`last.phase` 为 `aborted / ASK_ABORTED`。后续反馈认为卡片内编辑作用有限，见 9.9。
+- [~] **9.9 文件保护卡片统一只读**
+  提交 `77551ec` 后默认所有字段只读：`bash` 只读显示 `command` 并隐藏 `description`；`edit` / `str_replace_editor` 字面修改只显示只读 old → new diff，不再显示旧 / 新文本字段；`write` / `apply_patch` 的内容只读；显式 `fields` 仍可覆盖默认。自动化 230 个用例覆盖该策略。测试保护配置已从 profile 移除，未再在真实 Web 上单独验收最终只读卡片。
 
 ---
 
