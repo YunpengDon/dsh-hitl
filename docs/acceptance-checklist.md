@@ -156,7 +156,7 @@
 
 ## 9. 文件保护（`fileProtect`）验收
 
-> 环境：本地 `main`（文件保护提交 `448a4bb`），profile `web`，DSH 宿主重启后刷新 Web 页面。
+> 环境：本地 `main`（文件保护提交 `448a4bb`，卡片字段精简 `2f5cf98`），profile `web`，DSH 宿主重启后刷新 Web 页面。
 > 受保护路径：`/home/yunpeng/.dsh-qqbot/workspace/redvelvet_finale`
 
 - [x] **9.1 宿主加载新代码**
@@ -173,6 +173,8 @@
   重启 DSH 后如果不刷新正在看的 Web 页面，会先看到 DSH 自带的 user-questions 选项卡；刷新同一页面后 HITL 自定义面板恢复，点击同意/拒绝走 HITL。验收时应先刷新实际操作的标签页。
 - [x] **9.7 清理与状态**
   临时文件已删除；`/status` 的 `fileProtect.paths` 保留配置规则，`pending` 为空；`mobile.asks` 最终为 4，最后一次 `phase` 为 `aborted / ASK_ABORTED`（HITL 面板先答）。
+- [x] **9.8 受保护卡片字段精简**
+  重启加载 `2f5cf98` 后，用 `bash` 执行带受保护路径的 `wc -c` 命令触发卡片；Web HITL 面板显示受保护路径，只有 `command` 可编辑，`description` 已隐藏，`workdir` 等元数据只读；你确认界面符合预期。同意后命令执行成功，`mobile.asks` 为 1、`last.phase` 为 `aborted / ASK_ABORTED`。
 
 ---
 
@@ -193,8 +195,8 @@
 文件保护功能追加后的自动检查：
 
 ```
-ℹ tests 224
-ℹ suites 54
-ℹ pass 224
+ℹ tests 230
+ℹ suites 55
+ℹ pass 230
 ℹ fail 0
 ```
