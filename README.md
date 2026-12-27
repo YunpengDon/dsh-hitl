@@ -18,7 +18,7 @@ English | [中文](README.zh.md) · [Website](https://yunpengdon.github.io/dsh-h
 
 ## In the Plugins page
 
-Open **Plugins → 人工审核** in the DSH sidebar:
+Open **Plugins → Confirm before acting** in the DSH sidebar:
 
 - **Overview** explains what the plugin does, with a screenshot and usage notes.
 - **Settings** shows the protected tools, protected files and mobile / IM status. This is a read-only summary for now; to add or remove protected tools or files, ask the AI in conversation to update the `hitl` entry in your DSH configuration.
