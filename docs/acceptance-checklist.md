@@ -3,6 +3,8 @@
 > 测试对象：本地 `main`（功能提交 `bad41e9`，验收记录 `a7e4a2a`）
 > 本地 profile：`web`（DSH `0.3.0-rc.4`）
 > 状态：下次发布前可复用本清单；本机已把 `dsh-hitl` 从 npm `0.4.0` 切换为本地目录链接。
+
+> **DSH 0.4.0 升级记录（2026-12-27）**：本节以下历史验收记录保留在 DSH `0.3.0-rc.4` 环境；新一轮自动化与加载验证见文末 §10（DSH `0.4.0-rc.1`）。
 >
 > 使用方式：`[x]` = 已自动验证通过；`[ ]` = 待验收；`[~]` = 可选 / 自动化已覆盖但未在真实 QQ 上点按。
 >
@@ -202,3 +204,25 @@
 ℹ pass 230
 ℹ fail 0
 ```
+
+---
+
+## 10. DSH 0.4.0 兼容验收（2026-12-27）
+
+> 环境：本地 `main`，DSH `0.4.0-rc.1`，profile `web`（`dsh-hitl` 仍是本地目录链接）。
+> 本轮验证针对 DSH `0.4.0` 的取消/中断语义与 IM 渠道变更；未改动 `dsh-hitl` 的公开 API。
+
+- [x] **10.1 自动化检查**
+  `npm run check` 通过：233 个用例（55 个 suite），其中新增 3 个移动端桥接用例覆盖「信号已取消不再弹卡/提问」「异步计算字段期间取消」「`ASK_CANCELLED` 视为正常撤回」。
+- [x] **10.2 0.4.0 配置加载**
+  使用 DSH `0.4.0-rc.1` 的 `--dump-config`（临时 `DSH_HOME` 避免改写本机 profile）退出码 0，组合包含 `hitl`、`knowledge-tree`、`knowledge-tree-skills`，无兼容性跳过告警。
+- [x] **10.3 0.4.0 运行态**
+  当前 `web` profile 在 DSH `0.4.0-rc.1` 上运行，`curl -s http://127.0.0.1:3080/dsh-hitl/status` 返回 `ok: true`、`clients: 1`、`mobile.service: true`，`protecting` 列出 knowledge-tree 的 6 个受保护工具；另用临时 `DSH_HOME` 与独立端口启动 DSH `0.4.0-rc.1`，加载本轮修改后的本地 `dsh-hitl` 与 `dsh-knowledge-tree`，`/dsh-hitl/status` 同样返回 `ok: true` 并列出 6 个挂载。
+- [x] **10.4 取消/中断边界**
+  `tools/pre-execute` 在 `exec.signal` 已取消时直接返回 `{ kind: 'cancel' }`，不广播失效请求、不发起移动端问题；异步计算字段解析完成后也会重新检查信号。
+- [x] **10.5 官方问答错误码**
+  `userQuestions.ask` 返回 `ASK_CANCELLED`（DSH 0.4.0 中关闭无工具调用 ID 的官方问题卡）时，移动端桥接静默结束，不记入 `mobile.lastError`；HITL 自身卡片继续等待浏览器/移动端或倒计时结算。
+- [~] **10.6 真实 QQ / 飞书 0.4.0 IM 回归**
+  需在 DSH `0.4.0-rc.1` 上先刷新 Web 页面，再按 §1–§4 重新走一遍 `append_leaf` 的移动端卡片、查看全文、跨端先答和同会话排队；DSH 0.4.0 的 IM 渠道修复主要影响官方 IM 输出流的续写/按钮，HITL 使用的 `user-questions/request` 契约未改名或移除。
+- [ ] **10.7 DSH 0.4.0 宿主重启与中断来源回归**
+  在 HITL 卡片等待期间分别执行「用户停止」和「宿主重启」，确认模型侧收到规范取消/`TOOL_OUTCOME_UNKNOWN`（或对应恢复结果），旧卡片失效且不会在重启后错误地继续执行。

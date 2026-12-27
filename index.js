@@ -345,7 +345,8 @@ export function apply(ctx, config = {}) {
         registry.abort(id, OUTCOMES.host)
         return
       }
-      if (code !== 'NO_PROVIDER' && code !== 'DELEGATED_CALLER' && code !== 'CALLER_NOT_LIVE' && code !== 'ASK_ABORTED') {
+      if (code !== 'NO_PROVIDER' && code !== 'DELEGATED_CALLER' && code !== 'CALLER_NOT_LIVE'
+        && code !== 'ASK_ABORTED' && code !== 'ASK_CANCELLED') {
         mobileLastError = message
         warn(`the mobile question for ${id} failed: ${mobileLastError}`)
       }
@@ -542,6 +543,14 @@ export function apply(ctx, config = {}) {
   /** Wait for one human decision, or for the host to withdraw the request. */
   function waitForDecision(id, request, mount, exec) {
     return new Promise(resolve => {
+      const signal = exec.signal
+      // DSH 0.4.0 rechecks cancellation after async pre-execute gates and may
+      // enter this gate already cancelled. A card or mobile question opened for
+      // such a call could only ever settle as withdrawn, so skip both entirely.
+      if (signal !== undefined && signal.aborted === true) {
+        resolve({ decision: { kind: 'cancel' }, source: OUTCOMES.abort })
+        return
+      }
       const countdown = mount.options.countdown === null ? null : {
         remainingMs: mount.options.countdown.seconds * 1000,
         action: mount.options.countdown.action,
@@ -554,15 +563,16 @@ export function apply(ctx, config = {}) {
         resolve({ decision: { kind: 'cancel' }, source: OUTCOMES.host })
         return
       }
-      const signal = exec.signal
       if (signal !== undefined && typeof signal.addEventListener === 'function') {
-        if (signal.aborted) {
-          registry.abort(id)
-        } else {
-          const onAbort = () => { registry.abort(id) }
-          signal.addEventListener('abort', onAbort, { once: true })
-          cleanups.set(id, () => { signal.removeEventListener('abort', onAbort) })
-        }
+        const onAbort = () => { registry.abort(id) }
+        signal.addEventListener('abort', onAbort, { once: true })
+        cleanups.set(id, () => { signal.removeEventListener('abort', onAbort) })
+      }
+      // The open may have settled synchronously (a countdown of zero, a
+      // listener registered by open). Never publish a request that is gone.
+      if (!registry.has(id)) {
+        resolve({ decision: { kind: 'cancel' }, source: OUTCOMES.host })
+        return
       }
       broadcast(frameRequest(liveRequest(request)))
       startMobile(id, exec, request, mount)
@@ -697,6 +707,7 @@ export function apply(ctx, config = {}) {
       warn(`tool ${JSON.stringify(exec.name)} is mounted on HITL but its call carries no agent to route a decision through`)
       return unavailable(exec, 'the call has no agent to route a decision through')
     }
+    if (exec.signal?.aborted === true) return { kind: 'cancel' }
     if (clients.size === 0 && mount.options.whenUnavailable === 'reject' && !mobileEligible(exec)) {
       warn(`tool ${JSON.stringify(exec.name)} needs a human decision but no browser is connected`)
       return unavailable(exec, 'no browser is connected to decide')
@@ -710,6 +721,9 @@ export function apply(ctx, config = {}) {
         id,
         resolution: await resolutionFor(exec, mount),
       })
+      // The resolution may be async, and DSH 0.4.0 can cancel the call while it
+      // runs. Do not open a card for a call that is already being withdrawn.
+      if (exec.signal?.aborted === true) return { kind: 'cancel' }
       // Mark only once the panel is about to open: the fs intent fallback must
       // not add a second card for a call a human is already deciding.
       gatedExecutions.add(exec)
@@ -1041,6 +1055,31 @@ export function apply(ctx, config = {}) {
         return
       }
       openEvents(req, res, url)
+      return
+    }
+    if (url.pathname === `${endpoint}/config`) {
+      if (req.method !== 'GET' || !loopback(req) || !authorized(req, url.searchParams.get('token'))) {
+        refuse(res, 401, ERROR_CODES.unauthorized, 'a valid decision token is required')
+        return
+      }
+      // The plugin manager's configuration page reads this summary. It carries
+      // the same effective protection data as /status, but unlike /status it is
+      // authenticated with the per-process token so a remote browser page can
+      // use it through the same transport as the decision panel.
+      sendJson(res, 200, {
+        ok: true,
+        protecting: service.list(),
+        fileProtect: {
+          enabled: fileProtect.enabled,
+          bash: fileProtect.bash,
+          paths: service.listPaths(),
+        },
+        mobile: {
+          enabled: mobile.enabled,
+          format: mobile.format,
+          service: userQuestionsService !== undefined,
+        },
+      })
       return
     }
     if (url.pathname === `${endpoint}/status`) {

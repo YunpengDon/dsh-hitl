@@ -1,6 +1,7 @@
 {
   "meta": {
-    "title": "HITL 人工决策",
-    "description": "给任意工具挂上人工决策：标题 + 待决策提案（diff / text / markdown）+ 同意·修改·拒绝 + 可配置倒计时。"
+    "title": "人工审核",
+    "description": "AI 要改动文件或其他重要操作时，会先弹出一张确认卡：看清要做什么，再点同意、修改或拒绝。也可以在 QQ、飞书等聊天窗口里处理。",
+    "detail": "detail/OVERVIEW.zh.md"
   }
 }

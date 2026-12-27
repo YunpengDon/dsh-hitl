@@ -207,11 +207,12 @@ describe('mobile: answers map back to HITL decisions', () => {
 })
 
 /** Minimal host context: only the seams the HITL host half touches. */
-function startHost(ask, mobile, agents) {
+function startHost(ask, mobile, agents, mountOptions = {}) {
   const listeners = new Map()
   const effects = []
+  const warnings = []
   const ctx = {
-    logger: { warn: () => {} },
+    logger: { warn: message => warnings.push(String(message)) },
     on(event, listener) {
       const list = listeners.get(event) ?? []
       list.push(listener)
@@ -245,9 +246,10 @@ function startHost(ask, mobile, agents) {
       return undefined
     },
   }
-  apply(ctx, { protect: [{ tool: 'demo' }], ...(mobile === undefined ? {} : { mobile }) })
+  apply(ctx, { protect: [{ tool: 'demo', ...mountOptions }], ...(mobile === undefined ? {} : { mobile }) })
   return {
     gate: listeners.get('tools/pre-execute')[0],
+    warnings,
     dispose: () => {
       for (const disposer of [...effects].reverse()) {
         if (typeof disposer === 'function') disposer()
@@ -378,6 +380,69 @@ describe('mobile: host bridge over official user-questions', () => {
       void host.gate(execution, async () => ({ kind: 'allow' }))
       const options = await askedReady
       assert.equal(options.agent, live)
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('cancels without a card or mobile question when the call signal is already aborted', async () => {
+    let asks = 0
+    const host = startHost(() => {
+      asks += 1
+      return new Promise(() => {})
+    })
+    try {
+      const execution = { ...callOf('c8', 's1'), signal: AbortSignal.abort() }
+      assert.deepEqual(await host.gate(execution, async () => ({ kind: 'allow' })), { kind: 'cancel' })
+      assert.equal(asks, 0)
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('cancels without opening a card when the signal aborts during async field resolution', async () => {
+    let release
+    let asks = 0
+    const host = startHost(() => {
+      asks += 1
+      return new Promise(() => {})
+    }, undefined, undefined, {
+      fields: [{
+        param: 'message',
+        render: 'text',
+        value: () => new Promise(resolve => { release = resolve }),
+      }],
+    })
+    try {
+      const controller = new AbortController()
+      const execution = { ...callOf('c9', 's1'), signal: controller.signal }
+      const decision = host.gate(execution, async () => ({ kind: 'allow' }))
+      while (release === undefined) await new Promise(resolve => setImmediate(resolve))
+      controller.abort()
+      release('late')
+      assert.deepEqual(await decision, { kind: 'cancel' })
+      assert.equal(asks, 0)
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('treats ASK_CANCELLED as an expected dismissal instead of a mobile failure', async () => {
+    let asked
+    const askedReady = new Promise(resolve => { asked = resolve })
+    const host = startHost(() => {
+      asked()
+      return Promise.reject(Object.assign(new Error('the user cancelled ask_user_question'), { code: 'ASK_CANCELLED' }))
+    }, undefined, undefined, { whenUnavailable: 'wait' })
+    try {
+      const controller = new AbortController()
+      const execution = { ...callOf('c10', 's1'), signal: controller.signal }
+      const decision = host.gate(execution, async () => ({ kind: 'allow' }))
+      await askedReady
+      await new Promise(resolve => setImmediate(resolve))
+      controller.abort()
+      assert.deepEqual(await decision, { kind: 'cancel' })
+      assert.equal(host.warnings.some(line => line.includes('the mobile question for')), false)
     } finally {
       host.dispose()
     }

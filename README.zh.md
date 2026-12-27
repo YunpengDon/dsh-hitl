@@ -28,6 +28,8 @@
 
 本插件不 import 任何 DSH 包，因此刻意不声明 `engines.dsh` 和 `@deepseek-ai/dsh-*` peer，不该被宿主版本门禁挡住。
 
+已在 DSH `0.4.0-rc.1` 上验证插件加载、`tools/pre-execute` 门禁、`userQuestions` 移动端桥接和 Web 客户端连接；并按 `0.4.0` 的取消语义处理了两种边界：调用信号已取消时不再弹卡或发起移动端提问，`ASK_CANCELLED` 只表示官方问题被正常撤回，不记为移动端失败。
+
 ## 为DSH定制的适配
 
 **子代理穿透：子代理里的工具调用也会触发主对话的批准请求。** 同进程子代理（`spawn` / `fork`）里的每一次工具调用都走同一道门禁——
@@ -448,6 +450,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 - **同一会话一次一个问题**：一个会话里同时有多个 pending 时，最早的先拿到移动端问题，前一个结算后才发下一个；
   网页面板仍显示整个队列。
 - **跨端结算**：网页作答会 abort 官方问题（适配器撤回或忽略自己的卡片）；移动端作答会结算 HITL 请求并让网页面板关闭。
+  DSH `0.4.0` 起，用户直接关闭没有工具调用 ID 的官方问题卡会以 `ASK_CANCELLED` 拒绝该问题；HITL 把它当作正常撤回而不是错误，自己的待决策卡继续等待浏览器/移动端或倒计时结算。
   倒计时、hold 与超时策略仍然只有 HITL 宿主的一个计时器，问题的 `signal` 跟随请求结算。
 - **失败关闭不变**：`whenUnavailable: reject` 现在只在**没有任何**决策入口（没有已连接浏览器，也没有移动端 answerer）时拒绝；
   如果官方问题调用在 answerer 接受前就失败且没有浏览器连接，这次调用以 `HITL_UNAVAILABLE` 拒绝。
@@ -459,7 +462,8 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 ## 7. 安全模型与失败关闭
 
 - 面板与宿主之间是**本插件自己的一条同源 HTTP 通道**：`GET <endpoint>/events`（SSE 下行，连接即收 snapshot）
-  + `POST <endpoint>/decide`（JSON 上行）。默认 `endpoint = /dsh-hitl`。
+  + `POST <endpoint>/decide`（JSON 上行）；插件设置页另外读 `GET <endpoint>/config`（当前保护的工具与文件摘要）。
+  默认 `endpoint = /dsh-hitl`。
 - 通道由**每进程一个随机令牌**保护：令牌通过 DSH 的结构化 index 注入行
   （`webserver/index-inject` 的 `{kind:'global'}`）写进页面 `window.__DSH_HITL__`，不写日志、不落盘。
 - 服务端还会校验：来源必须是回环地址；POST 必须带 `content-type: application/json` 与
@@ -480,7 +484,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
   实测过一次：`fs-observation-policy` 在用户点【同意】之前就把调用挡了，HITL 连面板都没弹（见 §8）。
 - **`whenUnavailable: wait` 是 fail-open**：没有任何决策入口时会一直等，没配 `countdown` 就是等到会话结束。
   想让"无人值守也不卡死"，用默认的 `reject`，或者 `wait` + `countdown`（挂载时宿主会对这种组合给出警告）。
-- **本机信任边界**：决策通道与 `/status` 都只认回环地址。同机任意进程可以读 `/status`，它只含**挂载列表**与**待决策的
+- **本机信任边界**：决策通道、`/config` 与 `/status` 都只认回环地址；`/config` 还需要页面令牌。同机任意进程可以读 `/status`，它只含**挂载列表**与**待决策的
   工具名 / 会话 id / 剩余毫秒 / 是否暂停**——**没有工具参数，也没有令牌**。要把这个口子量准：同机进程本来就能读
   `~/.dsh/sessions/**` 的会话日志，而那里有完整的工具参数，所以 `/status` 的暴露面是它严格更小的子集。
   这个口子是有意保留的：没有它，在终端里回答"HITL 现在拦着什么"就只能靠翻页面。
@@ -581,8 +585,11 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 
 ```text
 dsh-hitl/
-├── index.js               1170   宿主半：服务 + 门禁 + 文件保护 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 令牌注入
-├── client.js              2400   浏览器半：决策面板 + 帧级浮层（自包含 classic script，无 import）
+├── index.js               1209   宿主半：服务 + 门禁 + 文件保护 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 配置摘要路由 + 令牌注入
+├── client.js              2660   浏览器半：决策面板 + 帧级浮层 + 插件设置页保护概览（自包含 classic script，无 import）
+├── detail/                       应用内「概述」页文档、截图（随包发布）
+│   ├── OVERVIEW.md
+│   └── OVERVIEW.zh.md
 ├── lib/                          宿主半的纯逻辑：不碰 Cordis、不碰 DOM，可单独跑测试
 │   ├── protocol.js         195   帧与上行校验、上限、错误码（协议规范的唯一出处）
 │   ├── resolve.js          363   matcher 编译（名字/通配/RegExp/谓词）、挂载选项归一化与诊断
@@ -591,21 +598,21 @@ dsh-hitl/
 │   ├── mobile.js           362   紧凑移动端视图（纯文本或 Markdown）、diff 摘要、配置与答案映射
 │   └── pending.js          217   待决策状态机（可注入时钟）：倒计时、持握、恰好一次的结算
 ├── locale/                       插件列表里的名字与简介（形状必须是 {"meta":{...}}，见 §6.3）
-│   ├── en.json               6
-│   └── zh.json               6
+│   ├── en.json               7
+│   └── zh.json               7
 ├── docs/                         截图源文件，**故意不进 npm 包**：README 改为链接 landing page
-├── tests/                        零依赖 Node 测试，共 230 个用例
-│   ├── client.test.js      904   （75）浏览器半的纯函数 + store / connection / seat
+├── tests/                        零依赖 Node 测试，共 236 个用例
+│   ├── client.test.js      963   （77）浏览器半的纯函数 + store / connection / seat
 │   ├── fields.test.js      387   （37）提案推导、计算字段与决策文本
 │   ├── files.test.js       741   （34）文件保护配置、路径匹配、受保护卡片字段、宿主门禁与 fs intent 兜底
-│   ├── mobile.test.js      385   （19）移动端摘要 + Markdown 模式 + 官方 user-questions 桥接
+│   ├── mobile.test.js      450   （22）移动端摘要 + Markdown 模式 + 官方 user-questions 桥接
 │   ├── pending.test.js     240   （18）状态机（注入时钟，无真实等待）
 │   ├── resolve.test.js     224   （22）matcher 与选项归一化
 │   ├── protocol.test.js    117   （16）帧与上行校验
 │   ├── docs.test.js        121   （5）两份 README、landing page 链接，以及上面这张表里的每个数字
-│   └── manifest.test.js     77   （4）包元数据与 locale 资源形状
+│   └── manifest.test.js     87   （5）包元数据与 locale 资源形状
 ├── .github/workflows/release.yml     tag-triggered publish via npm trusted publishing (OIDC)
-├── package.json             68   清单：exports / dsh.bundle.patch / dsh.client / icon
+├── package.json             69   清单：exports / dsh.bundle.patch / dsh.client / icon
 ├── cordis.patch.yml         18   bundle 的配置层（插入 id 为 hitl 的那一行）
 ├── icon.svg                  6   插件列表图标
 ├── LICENSE                       MIT
@@ -642,7 +649,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # 语法
-npm test                                     # 230 个纯函数/状态机/通道/文件保护用例，零依赖
+npm test                                     # 236 个纯函数/状态机/通道/文件保护用例，零依赖
 npm run check                                # 上面两步合起来（语法 + 全部用例）
 ```
 

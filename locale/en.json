@@ -1,6 +1,7 @@
 {
   "meta": {
-    "title": "HITL human decision",
-    "description": "Mount a human decision on any tool: title, proposal (diff / text / markdown), approve / modify / reject, and a configurable countdown."
+    "title": "Confirm before acting",
+    "description": "Pause AI actions that change files or other important things: see what will happen, then approve, edit or reject. You can also answer from QQ, Feishu and other chat windows.",
+    "detail": "detail/OVERVIEW.md"
   }
 }

@@ -90,6 +90,35 @@ window.__ModuleLoader__.load({
       'notice.own': '本会话',
       'notice.subagent': '子代理会话 {session}',
       'notice.hint': '完整面板（修改、带原因的拒绝）在该会话的输入框上',
+      'config.title': '当前保护范围',
+      'config.intro': '这里显示 dsh-hitl 现在会拦住哪些操作。要增删受保护的工具或文件，请修改 DSH 配置里的 hitl 项。',
+      'config.refresh': '刷新',
+      'config.loading': '正在读取保护配置…',
+      'config.error': '读取保护配置失败：{message}',
+      'config.retry': '重试',
+      'config.tools.title': '受保护的工具',
+      'config.tools.count': '{count} 个',
+      'config.tools.empty': '还没有受保护的工具。',
+      'config.tools.hint': '在 hitl.protect 中添加工具名，或在其他插件里调用 ctx.hitl.protect()。',
+      'config.files.title': '受保护的文件',
+      'config.files.enabled': '已开启',
+      'config.files.disabled': '未开启',
+      'config.files.empty': '还没有受保护的文件。',
+      'config.files.hint': '在 hitl.fileProtect.paths 中添加文件、文件夹或通配符路径。',
+      'config.files.bash': '命令中的路径也会检查',
+      'config.files.ruleDisabled': '未生效',
+      'config.mobile.title': 'QQ / 飞书等移动端',
+      'config.mobile.enabled': '已开启',
+      'config.mobile.disabled': '已关闭',
+      'config.mobile.connected': '官方问答通道可用',
+      'config.mobile.unavailable': '官方问答通道未加载',
+      'config.mobile.markdown': 'Markdown 排版',
+      'config.mobile.plain': '纯文本排版',
+      'config.countdown': '倒计时 {seconds} 秒',
+      'config.unavailableWait': '无人在线时继续等待',
+      'config.unavailableReject': '无人在线时直接拒绝',
+      'config.computed': '含动态预览',
+      'config.rejectFeedback': '拒绝时可填写原因',
     }
 
     const en = {
@@ -139,6 +168,35 @@ window.__ModuleLoader__.load({
       'notice.own': 'this Session',
       'notice.subagent': 'subagent Session {session}',
       'notice.hint': 'The full panel (modify, reject with a reason) is on that Session\u2019s composer.',
+      'config.title': 'What is protected',
+      'config.intro': 'This is what dsh-hitl will pause right now. To add or remove tools and files, edit the hitl entry in your DSH configuration.',
+      'config.refresh': 'Refresh',
+      'config.loading': 'Reading protection settings…',
+      'config.error': 'Could not read the protection settings: {message}',
+      'config.retry': 'Retry',
+      'config.tools.title': 'Protected tools',
+      'config.tools.count': '{count}',
+      'config.tools.empty': 'No tools are protected yet.',
+      'config.tools.hint': 'Add tool names to hitl.protect, or call ctx.hitl.protect() from another plugin.',
+      'config.files.title': 'Protected files',
+      'config.files.enabled': 'On',
+      'config.files.disabled': 'Off',
+      'config.files.empty': 'No files are protected yet.',
+      'config.files.hint': 'Add files, folders or glob paths to hitl.fileProtect.paths.',
+      'config.files.bash': 'Paths inside shell commands are checked too',
+      'config.files.ruleDisabled': 'inactive',
+      'config.mobile.title': 'Mobile / IM',
+      'config.mobile.enabled': 'On',
+      'config.mobile.disabled': 'Off',
+      'config.mobile.connected': 'official question channel available',
+      'config.mobile.unavailable': 'official question channel unavailable',
+      'config.mobile.markdown': 'Markdown layout',
+      'config.mobile.plain': 'plain-text layout',
+      'config.countdown': 'Auto-settles after {seconds}s',
+      'config.unavailableWait': 'Keeps waiting when nobody is online',
+      'config.unavailableReject': 'Rejects when nobody is online',
+      'config.computed': 'Includes a dynamic preview',
+      'config.rejectFeedback': 'Reason can be entered on reject',
     }
 
     // ── pure helpers ─────────────────────────────────────────────────────────
@@ -1114,6 +1172,24 @@ window.__ModuleLoader__.load({
         return payload
       }
 
+      async function readConfig() {
+        const current = facts()
+        const token = tokenOf(current)
+        if (token === undefined) throw new Error('the HITL configuration channel is unavailable in this page')
+        const response = await fetch(`${endpoint(current)}/config?token=${encodeURIComponent(token)}`)
+        let payload
+        try {
+          payload = await response.json()
+        } catch {
+          payload = undefined
+        }
+        if (!response.ok || payload?.ok !== true) {
+          const reason = payload?.message ?? `HTTP ${response.status}`
+          throw new Error(reason)
+        }
+        return payload
+      }
+
       return {
         start: connect,
         dispose() {
@@ -1139,6 +1215,9 @@ window.__ModuleLoader__.load({
         },
         hold(id, held) {
           return post({ type: 'hold', id, held }).catch(() => undefined)
+        },
+        config() {
+          return readConfig()
         },
       }
     }
@@ -2137,6 +2216,161 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /**
+     * The plugin manager's configuration summary. It reads the live protection
+     * state from the same authenticated transport as the decision panel, so the
+     * settings tab answers "what does this plugin protect right now?" without
+     * asking the user to inspect cordis.patch.yml or the /status JSON.
+     */
+    function HitlConfigPanel(props) {
+      const t = props.t ?? (props.hitl?.t ?? (key => key))
+      const connection = props.hitl?.connection
+      const [state, setState] = React.useState({ status: 'loading', data: undefined, message: undefined })
+
+      const load = () => {
+        if (connection === undefined || typeof connection.config !== 'function') {
+          setState({ status: 'error', data: undefined, message: t('label.offlineNoToken') })
+          return
+        }
+        setState(previous => ({ status: 'loading', data: previous.data, message: undefined }))
+        connection.config()
+          .then(data => setState({ status: 'ready', data, message: undefined }))
+          .catch(error => setState({ status: 'error', data: undefined, message: error?.message ?? String(error) }))
+      }
+
+      React.useEffect(() => { load() }, [])
+
+      const data = state.data
+      const tools = Array.isArray(data?.protecting) ? data.protecting : []
+      const fileProtect = data?.fileProtect ?? {}
+      const rules = Array.isArray(fileProtect.paths) ? fileProtect.paths : []
+      const mobile = data?.mobile ?? {}
+
+      const tagsFor = (entry, active) => {
+        const tags = []
+        if (entry.countdown !== null && entry.countdown !== undefined) {
+          const seconds = typeof entry.countdown.seconds === 'number'
+            ? entry.countdown.seconds
+            : Math.ceil((entry.countdown.remainingMs ?? 0) / 1000)
+          tags.push(t('config.countdown', { seconds }))
+        }
+        if (entry.rejectFeedback === true) tags.push(t('config.rejectFeedback'))
+        if (entry.computed === true) tags.push(t('config.computed'))
+        if (entry.whenUnavailable === 'wait') tags.push(t('config.unavailableWait'))
+        else if (entry.whenUnavailable === 'reject') tags.push(t('config.unavailableReject'))
+        if (active === false) tags.push(t('config.files.ruleDisabled'))
+        return tags
+      }
+
+      const row = (key, content, tags) => h('li', { className: 'dsh-hitl-config-row', key },
+        h('div', { className: 'dsh-hitl-config-row-main' }, content),
+        tags.length === 0
+          ? null
+          : h('div', { className: 'dsh-hitl-config-row-meta' },
+            tags.map(tag => h('span', { className: 'dsh-hitl-chip', key: tag }, tag))),
+      )
+
+      const section = (key, title, badge, body, hint) => h('div', { className: 'dsh-hitl-config-section', key },
+        h('div', { className: 'dsh-hitl-config-section-head' },
+          h('h4', { className: 'dsh-hitl-config-section-title' }, title),
+          badge === undefined ? null : h('span', { className: 'dsh-hitl-chip' }, badge),
+        ),
+        body,
+        hint === undefined ? null : h('p', { className: 'dsh-hitl-config-hint' }, hint),
+      )
+
+      return h(PanelBoundary, { fallback: t('config.error', { message: '' }) },
+        h('section', { className: 'dsh-hitl-config' },
+          h('style', null, CSS),
+          h('div', { className: 'dsh-hitl-config-head' },
+            h('div', { className: 'dsh-hitl-config-heading' },
+              h('h3', { className: 'dsh-hitl-config-title' }, t('config.title')),
+              h('p', { className: 'dsh-hitl-config-intro' }, t('config.intro')),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'dsh-hitl-btn is-outline',
+              disabled: state.status === 'loading',
+              onClick: load,
+            }, t('config.refresh')),
+          ),
+          state.status === 'error'
+            ? h('div', { className: 'dsh-hitl-config-error', role: 'alert' },
+              h('span', null, t('config.error', { message: state.message ?? '' })),
+              h('button', { type: 'button', className: 'dsh-hitl-btn is-outline', onClick: load }, t('config.retry')),
+            )
+            : null,
+          state.status === 'loading' && data === undefined
+            ? h('p', { className: 'dsh-hitl-config-loading' }, t('config.loading'))
+            : null,
+          data === undefined
+            ? null
+            : h(React.Fragment, null,
+              section(
+                'tools',
+                t('config.tools.title'),
+                t('config.tools.count', { count: tools.length }),
+                tools.length === 0
+                  ? h('p', { className: 'dsh-hitl-config-empty' }, t('config.tools.empty'))
+                  : h('ul', { className: 'dsh-hitl-config-list' },
+                    tools.map((entry, index) => {
+                      const matcher = typeof entry.matcher === 'string' ? entry.matcher : ''
+                      const title = typeof entry.title === 'string' && entry.title.trim() !== '' ? entry.title : matcher
+                      return row(
+                        `${matcher}-${index}`,
+                        [
+                          h('span', { className: 'dsh-hitl-config-row-title', key: 'title' }, title),
+                          matcher !== '' && matcher !== title
+                            ? h('code', { className: 'dsh-hitl-config-code', key: 'matcher' }, matcher)
+                            : null,
+                        ],
+                        tagsFor(entry, true),
+                      )
+                    })),
+                tools.length === 0 ? t('config.tools.hint') : undefined,
+              ),
+              section(
+                'files',
+                t('config.files.title'),
+                fileProtect.enabled === true ? t('config.files.enabled') : t('config.files.disabled'),
+                h(React.Fragment, null,
+                  rules.length === 0
+                    ? h('p', { className: 'dsh-hitl-config-empty' }, t('config.files.empty'))
+                    : h('ul', { className: 'dsh-hitl-config-list' },
+                      rules.map((rule, index) => {
+                        const active = rule.enabled !== false && (rule.source === 'api' || fileProtect.enabled === true)
+                        const label = typeof rule.label === 'string' && rule.label.trim() !== '' ? rule.label : undefined
+                        return row(
+                          `${rule.path ?? ''}-${index}`,
+                          [
+                            label === undefined
+                              ? null
+                              : h('span', { className: 'dsh-hitl-config-row-title', key: 'label' }, label),
+                            h('code', { className: 'dsh-hitl-config-code', key: 'path' }, String(rule.path ?? '')),
+                          ],
+                          tagsFor(rule, active),
+                        )
+                      })),
+                  fileProtect.bash === true
+                    ? h('p', { className: 'dsh-hitl-config-hint' }, t('config.files.bash'))
+                    : null,
+                ),
+                rules.length === 0 ? t('config.files.hint') : undefined,
+              ),
+              section(
+                'mobile',
+                t('config.mobile.title'),
+                mobile.enabled === true ? t('config.mobile.enabled') : t('config.mobile.disabled'),
+                h('div', { className: 'dsh-hitl-config-row-meta' },
+                  h('span', { className: 'dsh-hitl-chip' }, mobile.format === 'markdown' ? t('config.mobile.markdown') : t('config.mobile.plain')),
+                  h('span', { className: 'dsh-hitl-chip' }, mobile.service === true ? t('config.mobile.connected') : t('config.mobile.unavailable')),
+                ),
+              ),
+            ),
+        ),
+      )
+    }
+
     /** Component styles: theme tokens only, every class prefixed for this plugin. */
     const CSS = `
 .dsh-hitl-panel{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px}
@@ -2233,6 +2467,22 @@ window.__ModuleLoader__.load({
 .dsh-hitl-notice-source{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary)}
 .dsh-hitl-notice-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .dsh-hitl-notice-actions .dsh-hitl-btn.is-ghost{margin-right:auto}
+.dsh-hitl-config{display:flex;flex-direction:column;gap:16px;color:var(--dsw-alias-label-primary);font-size:13px}
+.dsh-hitl-config-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.dsh-hitl-config-heading{min-width:0}
+.dsh-hitl-config-title{margin:0;font-size:15px;font-weight:600;line-height:1.4}
+.dsh-hitl-config-intro{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
+.dsh-hitl-config-loading,.dsh-hitl-config-empty,.dsh-hitl-config-hint{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
+.dsh-hitl-config-error{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--dsw-alias-state-error-primary);border-radius:8px;color:var(--dsw-alias-state-error-primary);font-size:12px}
+.dsh-hitl-config-section{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l2)}
+.dsh-hitl-config-section-head{display:flex;align-items:center;gap:8px}
+.dsh-hitl-config-section-title{margin:0;font-size:13px;font-weight:600}
+.dsh-hitl-config-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.dsh-hitl-config-row{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2)}
+.dsh-hitl-config-row-main{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.dsh-hitl-config-row-title{font-weight:500;overflow-wrap:anywhere}
+.dsh-hitl-config-row-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.dsh-hitl-config-code{display:inline-block;max-width:100%;overflow-wrap:anywhere;font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11px;color:var(--dsw-alias-label-secondary)}
 `
 
     // ── plugin ───────────────────────────────────────────────────────────────
@@ -2388,13 +2638,23 @@ window.__ModuleLoader__.load({
         locale: NS,
         inject: face,
       }, HitlNotice))
+
+      // DSH 0.4.0's plugin manager renders a bundle's own settings here. The
+      // key is the bundle package name, and the page reads the live protection
+      // state instead of leaving the settings tab empty.
+      ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+        name: 'plugins.bundle.config',
+        key: 'dsh-hitl',
+        locale: NS,
+        inject: face,
+      }, HitlConfigPanel))
     }
 
     return {
       inject,
       apply,
       /** Pure helpers, exported for the host-side tests of this file. */
-      __test: { escapeHtml, renderInline, renderMarkdownHtml, splitTableRow, lineFromStops, offsetFromLine, diffLines, formatRemaining, primaryLabel, changedFields, isFieldEditable, countdownTone, streamStale, deadlineOf, reconcileClock, shortSession, filingSessions, isForeignRequest, noticeVisible, createSeat, isObscured, claimsEditable, PendingHitl, PendingHitlView, createStore, createConnection, zh, en },
+      __test: { apply, escapeHtml, renderInline, renderMarkdownHtml, splitTableRow, lineFromStops, offsetFromLine, diffLines, formatRemaining, primaryLabel, changedFields, isFieldEditable, countdownTone, streamStale, deadlineOf, reconcileClock, shortSession, filingSessions, isForeignRequest, noticeVisible, createSeat, isObscured, claimsEditable, PendingHitl, PendingHitlView, createStore, createConnection, zh, en },
     }
   },
 })

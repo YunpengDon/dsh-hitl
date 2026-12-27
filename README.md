@@ -28,6 +28,11 @@ English | [中文](README.zh.md)
 The plugin imports no DSH package, so it deliberately declares no `engines.dsh` and no `@deepseek-ai/dsh-*` peer and
 should not be gated by a host version bump.
 
+Verified on DSH `0.4.0-rc.1`: plugin loading, the `tools/pre-execute` gate, the `userQuestions` mobile bridge and the
+Web client connection. The `0.4.0` cancellation semantics are handled explicitly: an already-aborted call signal no
+longer opens a card or a mobile question, and `ASK_CANCELLED` is treated as a normal dismissal rather than a mobile
+bridge failure.
+
 ## Made for DSH
 
 **Subagent pass-through: a tool call inside a subagent raises its approval request in the main conversation too.** Every tool call inside an in-process subagent (`spawn` / `fork`) goes through the same gate — the request is filed **both** under the child Session that made it and under the Session you are currently looking at: whichever conversation you are in, the card can appear there, labelled 「from subagent Session xxx」 with an 【Open that Session】 button.
@@ -371,7 +376,7 @@ When DSH's official `userQuestions` service is present, every pending request is
 - **Actions**: the options are 【Approve】 and 【Reject】 (mount `buttons` override the labels; adjacent values fall back to `mobile.labels`). Picking one settles the same pending request exactly as the web panel does; a free-text reply becomes rejection feedback for the model. Modify remains a web-panel action.
 - **Any adapter answers**: the question carries the requesting Session's agent; whichever adapter owns that Session's bound chat (QQ bot, Lark/Feishu adapter, ...) delivers it with its own inline buttons and returns the official answer. This plugin stores no chat id and no platform name.
 - **One per Session**: when several requests wait on one Session, the oldest gets the mobile question first; the next is sent after the first settles. The web panel still shows the queue.
-- **Settling across surfaces**: a web answer aborts the official question (the adapter withdraws or ignores its card); a mobile answer settles the HITL request and the web panel closes. Countdown, hold and timeout policy remain the HITL host's single timer, and the question's `signal` follows request settlement.
+- **Settling across surfaces**: a web answer aborts the official question (the adapter withdraws or ignores its card); a mobile answer settles the HITL request and the web panel closes. Since DSH `0.4.0`, dismissing an official question without a tool-call ID rejects it with `ASK_CANCELLED`; HITL treats that as a normal dismissal rather than an error and keeps its own card waiting for a browser/mobile answer or the countdown. Countdown, hold and timeout policy remain the HITL host's single timer, and the question's `signal` follows request settlement.
 - **Fail-closed unchanged**: `whenUnavailable: reject` now rejects only when **no** decision surface can answer (no connected browser and no mobile answerer). If the official question call fails before an answerer accepts it and no browser is connected, the call is rejected as `HITL_UNAVAILABLE`.
 - **Subagent requests**: the official `userQuestions.ask` refuses subagent callers, so subagent-origin HITL requests stay on the web panel; without the `userQuestions` service the bridge is simply absent.
 
@@ -379,7 +384,7 @@ When DSH's official `userQuestions` service is present, every pending request is
 
 ## 7. Security model and fail-closed
 
-- Panel and host talk over **this plugin's own same-origin HTTP channel**: `GET <endpoint>/events` (SSE downlink, delivering a snapshot on connect) + `POST <endpoint>/decide` (JSON uplink). The default `endpoint` is `/dsh-hitl`.
+- Panel and host talk over **this plugin's own same-origin HTTP channel**: `GET <endpoint>/events` (SSE downlink, delivering a snapshot on connect) + `POST <endpoint>/decide` (JSON uplink). The plugin settings page also reads `GET <endpoint>/config` for the live protection summary. The default `endpoint` is `/dsh-hitl`.
 - The channel is protected by **one random token per process**, delivered through DSH's structured index-injection row (`webserver/index-inject`, `{kind:'global'}`) into the page's `window.__DSH_HITL__`; it is never logged and never written to disk.
 - The server also checks that the request comes from a loopback address, that a POST carries `content-type: application/json` and (when present) an `Origin` matching the Host, that the body stays under 256 KiB, and compares tokens with `timingSafeEqual`. Those checks stop *other web pages on the machine* (CSRF / DNS rebinding), not local processes — a local process can read `~/.dsh` anyway.
 - **With no decision surface connected the default is fail-closed**: a tool mounted behind HITL is rejected when there is no connected browser **and** no mobile answerer, and the model sees `Error: HITL: no browser or mobile answerer is connected to decide, so tool "x" did not run (fail-closed).` Set `whenUnavailable` to `wait` if it should wait forever in unattended runs instead.
@@ -399,7 +404,7 @@ When DSH's official `userQuestions` service is present, every pending request is
 - **`whenUnavailable: wait` is fail-open**: with no decision surface connected the call simply waits, and without a `countdown` it waits until
   its Session ends. Use the fail-closed default (`reject`) when an unattended run must not stall, or pair `wait` with a `countdown`
   (the host warns at mount time when you do not).
-- **The local trust boundary**: the decision channel and `/status` answer loopback addresses only. Any process on this machine can
+- **The local trust boundary**: the decision channel, `/config` and `/status` answer loopback addresses only; `/config` also requires the page token. Any process on this machine can
   read `/status`, which carries the **mount list** and, per pending decision, the **tool name / Session id / remaining milliseconds /
   hold state** — **no tool arguments and no token**. To size that hole precisely: a local process can already read the session logs
   under `~/.dsh/sessions/**`, which do contain every tool argument, so `/status` exposes a strictly smaller subset of what is already
@@ -497,8 +502,11 @@ Reply: `{ ok: true, accepted: true, held?, expiresAt? }` or
 
 ```text
 dsh-hitl/
-├── index.js               1170   host half: service + gate + file protection + countdown/hold + mobile question bridge + SSE & decision routes + token injection
-├── client.js              2400   browser half: decision panel + frame-level notice (self-contained classic script, no imports)
+├── index.js               1209   host half: service + gate + file protection + countdown/hold + mobile question bridge + SSE & decision routes + config summary route + token injection
+├── client.js              2660   browser half: decision panel + frame-level notice + plugin-settings protection summary (self-contained classic script, no imports)
+├── detail/                       in-app Overview documents and screenshots (shipped with the package)
+│   ├── OVERVIEW.md
+│   └── OVERVIEW.zh.md
 ├── lib/                          the host half's pure logic: no Cordis, no DOM, testable on its own
 │   ├── protocol.js         195   frame and uplink validation, limits, error codes (the single source of the protocol)
 │   ├── resolve.js          363   matcher compilation (name/glob/RegExp/predicate), option normalization and diagnostics
@@ -507,21 +515,21 @@ dsh-hitl/
 │   ├── mobile.js           362   compact mobile view (plain or Markdown), diff digest, config, and answer mapping
 │   └── pending.js          217   the pending-decision state machine (injectable clock): countdown, hold, settle-once
 ├── locale/                       the plugin list's name and description (shape must be {"meta":{...}}, see §6.3)
-│   ├── en.json               6
-│   └── zh.json               6
+│   ├── en.json               7
+│   └── zh.json               7
 ├── docs/                         screenshot sources, deliberately NOT shipped: the README links the landing page instead
-├── tests/                        zero-dependency Node tests, 230 cases in total
-│   ├── client.test.js      904   (75) the browser half's pure helpers + store / connection / seat
+├── tests/                        zero-dependency Node tests, 236 cases in total
+│   ├── client.test.js      963   (77) the browser half's pure helpers + store / connection / seat
 │   ├── fields.test.js      387   (37) proposal derivation, computed fields and decision text
 │   ├── files.test.js       741   (34) file-protection config, path matching, protected-card fields, host gate and fs-intent fallback
-│   ├── mobile.test.js      385   (19) mobile summary + Markdown mode + the official user-questions bridge
+│   ├── mobile.test.js      450   (22) mobile summary + Markdown mode + the official user-questions bridge
 │   ├── pending.test.js     240   (18) the state machine (injected clock, no real waiting)
 │   ├── resolve.test.js     224   (22) matchers and option normalization
 │   ├── protocol.test.js    117   (16) frame and uplink validation
 │   ├── docs.test.js        121   (5) the two READMEs, the landing-page link, and the numbers in this very table
-│   └── manifest.test.js     77   (4) package metadata and the locale resource shape
+│   └── manifest.test.js     87   (5) package metadata, the detail document and the locale resource shape
 ├── .github/workflows/release.yml     tag-triggered publish via npm trusted publishing (OIDC)
-├── package.json             68   manifest: exports / dsh.bundle.patch / dsh.client / icon
+├── package.json             69   manifest: exports / dsh.bundle.patch / dsh.client / icon
 ├── cordis.patch.yml         18   the bundle's configuration layer (inserts the row with id `hitl`)
 ├── icon.svg                  6   the plugin list icon
 ├── LICENSE                       MIT
@@ -552,7 +560,7 @@ dsh-hitl/
 
 ```sh
 node --check index.js client.js lib/*.js     # syntax
-npm test                                     # 230 zero-dependency cases: pure functions, state machines, the channel, file protection
+npm test                                     # 236 zero-dependency cases: pure functions, state machines, the channel, file protection
 npm run check                                # both of the above (syntax + the whole suite)
 ```
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -72,6 +72,16 @@ describe('manifest: what a profile reads about this plugin', () => {
       assert.equal(typeof resource.meta.description, 'string', `locale/${language}.json: meta.description`)
       // A bare top-level title is the shape the loader ignores.
       assert.equal(resource.title, undefined, `locale/${language}.json must not put title at the top level`)
+    }
+  })
+
+  it('ships a localized detail document for every locale that declares one', () => {
+    assert.equal(manifest.files.includes('detail'), true, 'the published files must carry the detail directory')
+    for (const language of LANGUAGES) {
+      const resource = JSON.parse(readFileSync(join(root, 'locale', `${language}.json`), 'utf8'))
+      assert.equal(typeof resource.meta.detail, 'string', `locale/${language}.json: meta.detail`)
+      assert.equal(resource.meta.detail.endsWith('.md'), true, `locale/${language}.json: meta.detail must name a Markdown file`)
+      assert.equal(existsSync(join(root, resource.meta.detail)), true, `missing detail document: ${resource.meta.detail}`)
     }
   })
 })

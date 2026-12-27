@@ -359,11 +359,70 @@ describe('client: connection', () => {
       connection.dispose()
     }, () => { throw new Error('offline') })
   })
+
+  it('reads the live protection summary with the page token', async () => {
+    await withBrowser(async ({ events, posts }) => {
+      const store = client.createStore()
+      const connection = client.createConnection({ boot: { token: 'tok', endpoint: '/dsh-hitl' }, store })
+      connection.start()
+      const summary = await connection.config()
+      assert.equal(events[0].url, '/dsh-hitl/events?token=tok')
+      assert.equal(posts[0].url, '/dsh-hitl/config?token=tok')
+      assert.equal(summary.protecting.length, 1)
+      assert.equal(summary.fileProtect.paths.length, 1)
+      connection.dispose()
+    }, () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        protecting: [{ matcher: 'demo', title: 'Demo', layout: 'stacked' }],
+        fileProtect: { enabled: true, bash: true, paths: [{ path: 'notes.md' }] },
+        mobile: { enabled: true, format: 'markdown', service: true },
+      }),
+    }))
+  })
 })
 
 describe('client: dictionaries', () => {
   it('keeps the two locales on the same key set', () => {
     assert.deepEqual(Object.keys(client.zh).sort(), Object.keys(client.en).sort())
+  })
+
+  it('registers the protection summary on the plugin settings slot', () => {
+    const registrations = []
+    const cleanups = []
+    const ctx = {
+      effect(factory) {
+        const cleanup = factory()
+        if (typeof cleanup === 'function') cleanups.push(cleanup)
+        return cleanup
+      },
+      locale: {
+        register() { return () => {} },
+        bind() { return key => key },
+      },
+      uiSession: {
+        adapter: { current: undefined },
+        registerPendingInteraction() { return () => {} },
+      },
+      inject() {},
+      slots: {
+        inject(_name, callback) { callback() },
+        register(options, component) {
+          registrations.push({ options, component })
+          return () => {}
+        },
+      },
+    }
+    try {
+      client.apply(ctx)
+      const registration = registrations.find(entry => entry.options.name === 'plugins.bundle.config')
+      assert.equal(registration?.options.key, 'dsh-hitl')
+      assert.equal(typeof registration.component, 'function')
+    } finally {
+      for (const cleanup of cleanups.reverse()) cleanup()
+    }
   })
 })
 
