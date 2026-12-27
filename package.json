@@ -1,6 +1,6 @@
 {
   "name": "dsh-hitl",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Pause AI actions that change files or other important things: see what will happen, then approve, edit or reject — in the DSH app or from QQ/Feishu.",
   "keywords": [
     "dsh",
