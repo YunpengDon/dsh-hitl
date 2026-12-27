@@ -586,7 +586,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 ```text
 dsh-hitl/
 ├── index.js               1209   宿主半：服务 + 门禁 + 文件保护 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 配置摘要路由 + 令牌注入
-├── client.js              2660   浏览器半：决策面板 + 帧级浮层 + 插件设置页保护概览（自包含 classic script，无 import）
+├── client.js              2664   浏览器半：决策面板 + 帧级浮层 + 插件设置页保护概览（自包含 classic script，无 import）
 ├── detail/                       应用内「概述」页文档、截图（随包发布）
 │   ├── OVERVIEW.md
 │   └── OVERVIEW.zh.md

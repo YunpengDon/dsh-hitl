@@ -503,7 +503,7 @@ Reply: `{ ok: true, accepted: true, held?, expiresAt? }` or
 ```text
 dsh-hitl/
 ├── index.js               1209   host half: service + gate + file protection + countdown/hold + mobile question bridge + SSE & decision routes + config summary route + token injection
-├── client.js              2660   browser half: decision panel + frame-level notice + plugin-settings protection summary (self-contained classic script, no imports)
+├── client.js              2664   browser half: decision panel + frame-level notice + plugin-settings protection summary (self-contained classic script, no imports)
 ├── detail/                       in-app Overview documents and screenshots (shipped with the package)
 │   ├── OVERVIEW.md
 │   └── OVERVIEW.zh.md

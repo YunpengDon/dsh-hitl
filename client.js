@@ -91,7 +91,7 @@ window.__ModuleLoader__.load({
       'notice.subagent': '子代理会话 {session}',
       'notice.hint': '完整面板（修改、带原因的拒绝）在该会话的输入框上',
       'config.title': '当前保护范围',
-      'config.intro': '这里显示 dsh-hitl 现在会拦住哪些操作。要增删受保护的工具或文件，请修改 DSH 配置里的 hitl 项。',
+      'config.intro': '这里显示 dsh-hitl 现在会拦住哪些操作。要增删受保护的工具或文件，请与 AI 对话，让它帮你修改 DSH 配置里的 hitl 项。',
       'config.refresh': '刷新',
       'config.loading': '正在读取保护配置…',
       'config.error': '读取保护配置失败：{message}',
@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
       'notice.subagent': 'subagent Session {session}',
       'notice.hint': 'The full panel (modify, reject with a reason) is on that Session\u2019s composer.',
       'config.title': 'What is protected',
-      'config.intro': 'This is what dsh-hitl will pause right now. To add or remove tools and files, edit the hitl entry in your DSH configuration.',
+      'config.intro': 'This is what dsh-hitl will pause right now. To add or remove protected tools or files, ask the AI in conversation to update the hitl entry in your DSH configuration.',
       'config.refresh': 'Refresh',
       'config.loading': 'Reading protection settings…',
       'config.error': 'Could not read the protection settings: {message}',
@@ -2282,17 +2282,19 @@ window.__ModuleLoader__.load({
       return h(PanelBoundary, { fallback: t('config.error', { message: '' }) },
         h('section', { className: 'dsh-hitl-config' },
           h('style', null, CSS),
-          h('div', { className: 'dsh-hitl-config-head' },
+          h('div', { className: 'dsh-hitl-config-top' },
             h('div', { className: 'dsh-hitl-config-heading' },
               h('h3', { className: 'dsh-hitl-config-title' }, t('config.title')),
               h('p', { className: 'dsh-hitl-config-intro' }, t('config.intro')),
             ),
-            h('button', {
-              type: 'button',
-              className: 'dsh-hitl-btn is-outline',
-              disabled: state.status === 'loading',
-              onClick: load,
-            }, t('config.refresh')),
+            h('div', { className: 'dsh-hitl-config-toolbar' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-hitl-btn is-outline is-compact',
+                disabled: state.status === 'loading',
+                onClick: load,
+              }, t('config.refresh')),
+            ),
           ),
           state.status === 'error'
             ? h('div', { className: 'dsh-hitl-config-error', role: 'alert' },
@@ -2445,7 +2447,7 @@ window.__ModuleLoader__.load({
 .dsh-hitl-error{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .dsh-hitl-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .dsh-hitl-actions .dsh-hitl-countdown{margin-right:auto}
-.dsh-hitl-btn{padding:6px 14px;border-radius:8px;font-size:13px;cursor:pointer;border:1px solid transparent}
+.dsh-hitl-btn{padding:6px 14px;border-radius:8px;font-size:13px;cursor:pointer;border:1px solid transparent;white-space:nowrap}
 .dsh-hitl-btn.is-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-button-primary-label,var(--dsw-alias-bg-base))}
 .dsh-hitl-btn.is-primary:hover{background:var(--dsw-alias-button-primary-hover)}
 .dsh-hitl-btn.is-outline{border-color:var(--dsw-alias-border-l3);background:transparent;color:var(--dsw-alias-label-primary)}
@@ -2468,7 +2470,9 @@ window.__ModuleLoader__.load({
 .dsh-hitl-notice-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .dsh-hitl-notice-actions .dsh-hitl-btn.is-ghost{margin-right:auto}
 .dsh-hitl-config{display:flex;flex-direction:column;gap:16px;color:var(--dsw-alias-label-primary);font-size:13px}
-.dsh-hitl-config-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.dsh-hitl-config-top{display:flex;flex-direction:column;gap:8px}
+.dsh-hitl-config-toolbar{display:flex;justify-content:flex-end}
+.dsh-hitl-config-toolbar .dsh-hitl-btn{flex:none;padding:3px 10px;font-size:12px}
 .dsh-hitl-config-heading{min-width:0}
 .dsh-hitl-config-title{margin:0;font-size:15px;font-weight:600;line-height:1.4}
 .dsh-hitl-config-intro{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
