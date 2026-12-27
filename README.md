@@ -33,6 +33,13 @@ Web client connection. The `0.4.0` cancellation semantics are handled explicitly
 longer opens a card or a mobile question, and `ASK_CANCELLED` is treated as a normal dismissal rather than a mobile
 bridge failure.
 
+## In the Plugins page
+
+Open **Plugins → Confirm before acting** in the DSH sidebar:
+
+- **Overview** explains what the plugin does, with a screenshot and usage notes.
+- **Settings** shows the protected tools, protected files and mobile / IM status. This is a read-only summary for now; to add or remove protected tools or files, ask the AI in conversation to update the `hitl` entry in your DSH configuration.
+
 ## Made for DSH
 
 **Subagent pass-through: a tool call inside a subagent raises its approval request in the main conversation too.** Every tool call inside an in-process subagent (`spawn` / `fork`) goes through the same gate — the request is filed **both** under the child Session that made it and under the Session you are currently looking at: whichever conversation you are in, the card can appear there, labelled 「from subagent Session xxx」 with an 【Open that Session】 button.
@@ -503,7 +510,7 @@ Reply: `{ ok: true, accepted: true, held?, expiresAt? }` or
 ```text
 dsh-hitl/
 ├── index.js               1209   host half: service + gate + file protection + countdown/hold + mobile question bridge + SSE & decision routes + config summary route + token injection
-├── client.js              2664   browser half: decision panel + frame-level notice + plugin-settings protection summary (self-contained classic script, no imports)
+├── client.js              2656   browser half: decision panel + frame-level notice + plugin-settings protection summary (self-contained classic script, no imports)
 ├── detail/                       in-app Overview documents and screenshots (shipped with the package)
 │   ├── OVERVIEW.md
 │   └── OVERVIEW.zh.md

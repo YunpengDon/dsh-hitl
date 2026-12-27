@@ -105,7 +105,6 @@ window.__ModuleLoader__.load({
       'config.files.disabled': '未开启',
       'config.files.empty': '还没有受保护的文件。',
       'config.files.hint': '在 hitl.fileProtect.paths 中添加文件、文件夹或通配符路径。',
-      'config.files.bash': '命令中的路径也会检查',
       'config.files.ruleDisabled': '未生效',
       'config.mobile.title': 'QQ / 飞书等移动端',
       'config.mobile.enabled': '已开启',
@@ -183,7 +182,6 @@ window.__ModuleLoader__.load({
       'config.files.disabled': 'Off',
       'config.files.empty': 'No files are protected yet.',
       'config.files.hint': 'Add files, folders or glob paths to hitl.fileProtect.paths.',
-      'config.files.bash': 'Paths inside shell commands are checked too',
       'config.files.ruleDisabled': 'inactive',
       'config.mobile.title': 'Mobile / IM',
       'config.mobile.enabled': 'On',
@@ -2283,11 +2281,8 @@ window.__ModuleLoader__.load({
         h('section', { className: 'dsh-hitl-config' },
           h('style', null, CSS),
           h('div', { className: 'dsh-hitl-config-top' },
-            h('div', { className: 'dsh-hitl-config-heading' },
+            h('div', { className: 'dsh-hitl-config-title-row' },
               h('h3', { className: 'dsh-hitl-config-title' }, t('config.title')),
-              h('p', { className: 'dsh-hitl-config-intro' }, t('config.intro')),
-            ),
-            h('div', { className: 'dsh-hitl-config-toolbar' },
               h('button', {
                 type: 'button',
                 className: 'dsh-hitl-btn is-outline is-compact',
@@ -2295,6 +2290,7 @@ window.__ModuleLoader__.load({
                 onClick: load,
               }, t('config.refresh')),
             ),
+            h('p', { className: 'dsh-hitl-config-intro' }, t('config.intro')),
           ),
           state.status === 'error'
             ? h('div', { className: 'dsh-hitl-config-error', role: 'alert' },
@@ -2353,9 +2349,6 @@ window.__ModuleLoader__.load({
                           tagsFor(rule, active),
                         )
                       })),
-                  fileProtect.bash === true
-                    ? h('p', { className: 'dsh-hitl-config-hint' }, t('config.files.bash'))
-                    : null,
                 ),
                 rules.length === 0 ? t('config.files.hint') : undefined,
               ),
@@ -2470,10 +2463,9 @@ window.__ModuleLoader__.load({
 .dsh-hitl-notice-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .dsh-hitl-notice-actions .dsh-hitl-btn.is-ghost{margin-right:auto}
 .dsh-hitl-config{display:flex;flex-direction:column;gap:16px;color:var(--dsw-alias-label-primary);font-size:13px}
-.dsh-hitl-config-top{display:flex;flex-direction:column;gap:8px}
-.dsh-hitl-config-toolbar{display:flex;justify-content:flex-end}
-.dsh-hitl-config-toolbar .dsh-hitl-btn{flex:none;padding:3px 10px;font-size:12px}
-.dsh-hitl-config-heading{min-width:0}
+.dsh-hitl-config-top{display:flex;flex-direction:column;gap:4px}
+.dsh-hitl-config-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.dsh-hitl-config-title-row .dsh-hitl-btn{flex:none;padding:3px 10px;font-size:12px}
 .dsh-hitl-config-title{margin:0;font-size:15px;font-weight:600;line-height:1.4}
 .dsh-hitl-config-intro{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
 .dsh-hitl-config-loading,.dsh-hitl-config-empty,.dsh-hitl-config-hint{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}

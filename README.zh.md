@@ -30,6 +30,13 @@
 
 已在 DSH `0.4.0-rc.1` 上验证插件加载、`tools/pre-execute` 门禁、`userQuestions` 移动端桥接和 Web 客户端连接；并按 `0.4.0` 的取消语义处理了两种边界：调用信号已取消时不再弹卡或发起移动端提问，`ASK_CANCELLED` 只表示官方问题被正常撤回，不记为移动端失败。
 
+## 在插件页查看
+
+在 DSH 侧栏打开「插件 → 人工审核」：
+
+- **概述**页显示这个插件的用途、截图和使用说明；
+- **设置**页显示当前受保护的工具、受保护的文件和 QQ / 飞书等移动端状态。这块目前是只读摘要；要增删受保护的工具或文件，请与 AI 对话，让它帮你修改 DSH 配置里的 `hitl` 项。
+
 ## 为DSH定制的适配
 
 **子代理穿透：子代理里的工具调用也会触发主对话的批准请求。** 同进程子代理（`spawn` / `fork`）里的每一次工具调用都走同一道门禁——
@@ -586,7 +593,7 @@ Error: HITL: no human decision arrived within 75s, so tool "glob" did not run. T
 ```text
 dsh-hitl/
 ├── index.js               1209   宿主半：服务 + 门禁 + 文件保护 + 倒计时/持握 + 移动端问题桥接 + SSE/决策路由 + 配置摘要路由 + 令牌注入
-├── client.js              2664   浏览器半：决策面板 + 帧级浮层 + 插件设置页保护概览（自包含 classic script，无 import）
+├── client.js              2656   浏览器半：决策面板 + 帧级浮层 + 插件设置页保护概览（自包含 classic script，无 import）
 ├── detail/                       应用内「概述」页文档、截图（随包发布）
 │   ├── OVERVIEW.md
 │   └── OVERVIEW.zh.md
