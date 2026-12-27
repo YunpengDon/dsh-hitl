@@ -42,8 +42,7 @@
     "locale",
     "icon.svg",
     "cordis.patch.yml",
-    "README.md",
-    "README.zh.md"
+    "README.md"
   ],
   "engines": {
     "node": "^24.22.3 || >=26.13.1"

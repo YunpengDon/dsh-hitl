@@ -616,10 +616,10 @@ dsh-hitl/
 │   ├── pending.test.js     240   （18）状态机（注入时钟，无真实等待）
 │   ├── resolve.test.js     224   （22）matcher 与选项归一化
 │   ├── protocol.test.js    117   （16）帧与上行校验
-│   ├── docs.test.js        121   （5）两份 README、landing page 链接，以及上面这张表里的每个数字
+│   ├── docs.test.js        122   （5）两份 README、landing page 链接，以及上面这张表里的每个数字
 │   └── manifest.test.js     87   （5）包元数据与 locale 资源形状
 ├── .github/workflows/release.yml     tag-triggered publish via npm trusted publishing (OIDC)
-├── package.json             69   清单：exports / dsh.bundle.patch / dsh.client / icon
+├── package.json             68   清单：exports / dsh.bundle.patch / dsh.client / icon
 ├── cordis.patch.yml         18   bundle 的配置层（插入 id 为 hitl 的那一行）
 ├── icon.svg                  6   插件列表图标
 ├── LICENSE                       MIT

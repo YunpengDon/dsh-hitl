@@ -80,5 +80,13 @@ jobs:
       - name: Self-checks
         run: npm run check
 
+      # npm records the first matching README*.md as the package README. With
+      # both README.md and README.zh.md present it picked README.zh.md, which
+      # left the npm package page without a usable README. Self-checks already
+      # ran above, so publish only the English README and skip the duplicate
+      # prepublishOnly hook.
+      - name: Keep only README.md for the npm package page
+        run: rm -f README.zh.md
+
       - name: Stage the release
-        run: npm stage publish
+        run: npm stage publish --ignore-scripts

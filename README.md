@@ -533,10 +533,10 @@ dsh-hitl/
 │   ├── pending.test.js     240   (18) the state machine (injected clock, no real waiting)
 │   ├── resolve.test.js     224   (22) matchers and option normalization
 │   ├── protocol.test.js    117   (16) frame and uplink validation
-│   ├── docs.test.js        121   (5) the two READMEs, the landing-page link, and the numbers in this very table
+│   ├── docs.test.js        122   (5) the two READMEs, the landing-page link, and the numbers in this very table
 │   └── manifest.test.js     87   (5) package metadata, the detail document and the locale resource shape
 ├── .github/workflows/release.yml     tag-triggered publish via npm trusted publishing (OIDC)
-├── package.json             69   manifest: exports / dsh.bundle.patch / dsh.client / icon
+├── package.json             68   manifest: exports / dsh.bundle.patch / dsh.client / icon
 ├── cordis.patch.yml         18   the bundle's configuration layer (inserts the row with id `hitl`)
 ├── icon.svg                  6   the plugin list icon
 ├── LICENSE                       MIT

@@ -111,9 +111,10 @@ describe('docs: the English and Chinese READMEs', () => {
     }
   })
 
-  it('publishes both READMEs and keeps the screenshot sources in the repository only', () => {
+  it('publishes README.md and keeps the screenshot sources in the repository only', () => {
     const manifest = JSON.parse(read('package.json'))
-    assert.equal(manifest.files.includes('README.zh.md'), true, 'the Chinese README must be published too')
+    assert.equal(manifest.files.includes('README.md'), true, 'the English README must be published')
+    assert.equal(manifest.files.includes('README.zh.md'), false, 'the Chinese README must stay out of the npm manifest so npm picks README.md')
     // The landing page's own repository carries the screenshots, so a second
     // copy inside the package would only double the download for every install.
     assert.equal(manifest.files.includes('docs'), false, 'screenshot sources must stay out of the tarball')

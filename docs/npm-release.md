@@ -58,8 +58,8 @@ npm stage approve <stage-id> # 输入 2FA，公开
 1. `actions/checkout@v6` + `actions/setup-node@v6`（Node 24）——**不要**写 `registry-url`，原因见坑 #1。
 2. `npm install --global npm@^11.21.0`：钉住 CLI 版本，保证 `npm stage` 一定存在（见坑 #2）。
 3. tag ↔ `package.json` 版本校验：`v0.1.3` 必须等于 `version: 0.1.3`，否则 `::error::` 退出。
-4. `npm run check`：153 个用例，红了就不发布。
-5. `npm stage publish`：暂存。`workflow_dispatch` 也保留，用于**手动重跑而不用重新打 tag**。
+4. `npm run check`：全部用例通过后才继续发布。
+5. 删除 `README.zh.md`，再执行 `npm stage publish --ignore-scripts`：npm 会把找到的第一个 `README*.md` 当作包首页 README，两个 README 同时在包里时曾选中中文版，导致 npm 首页显示没有 README。自检已经在前一步跑完，因此这里不再重复触发 `prepublishOnly`。`workflow_dispatch` 也保留，用于**手动重跑而不用重新打 tag**。
 
 ---
 
