@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Confirm before acting",
+    "title": "Human review",
     "description": "Pause AI actions that change files or other important things: see what will happen, then approve, edit or reject. You can also answer from QQ, Feishu and other chat windows.",
     "detail": "detail/OVERVIEW.md"
   }

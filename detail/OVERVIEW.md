@@ -1,4 +1,4 @@
-# Confirm before acting
+# Human review
 
 Before the AI edits a file, runs a command, or calls another tool you have protected, dsh-hitl pauses and shows you **what it is about to do**. It only continues after you confirm.
 
@@ -17,6 +17,6 @@ Before the AI edits a file, runs a command, or calls another tool you have prote
 
 ## What it protects
 
-Open **Plugins → Confirm before acting (dsh-hitl) → Settings** to see the protected tools, protected files, and whether Mobile / IM is enabled.
+Open **Plugins → Human review (dsh-hitl) → Settings** to see the protected tools, protected files, and whether Mobile / IM is enabled.
 
 > This card asks before an action starts; it is not a backup or undo button. The protected scope comes from the `hitl` entry in your DSH configuration; to change it, ask the AI in conversation to update it for you.
